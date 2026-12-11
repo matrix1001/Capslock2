@@ -1,0 +1,121 @@
+#Requires AutoHotkey v2.0.33+
+#Warn All, StdOut
+#Include ..\lib\harness.ahk
+#Include ..\..\lib\core\result.ahk
+#Include ..\..\lib\core\reporter.ahk
+#Include ..\..\lib\core\schema.ahk
+#Include ..\..\lib\core\migrate.ahk
+#Include ..\..\lib\core\keymap.ahk
+#Include ..\..\lib\core\layers.ahk
+#Include ..\..\lib\core\registry.ahk
+#Include ..\..\lib\services\config_store.ahk
+#Include ..\..\lib\ui\settings_model.ahk
+#Include ..\lib\assert.ahk
+
+class FakeWindow {
+    ActivateOrLaunch(path) {
+    }
+}
+
+TestMain()
+TestMain() {
+    Assert.Begin()
+
+    dir := A_Temp . "\capslock2-settings-test-" . Random(100000, 999999)
+    DirCreate(dir)
+    path := dir . "\Settings.ini"
+
+    config := ConfigStore({Path: path, Explicit: true}, NullReporter())
+    config.Load()
+    registry := AdapterRegistry()
+    registry.Register("Send", (args) => args[1], 1, 1)
+    model := SettingsModel(config, registry, FakeWindow())
+
+    Assert.True(model.KeymapLayers().Length >= 1, "keymap layers")
+    Assert.True(model.Basic().Has("DoubleTapLatch"), "basic values")
+    Assert.True(model.Basic().Has("PythonTimeout"), "python timeout exposed")
+    Assert.True(model.Basic().Has("Language"), "language exposed")
+    Assert.True(model.Basic().Has("PanicHotkey"), "panic hotkey exposed")
+    Assert.True(model.Trans().Has("SourceLanguage"), "trans values")
+    Assert.True(model.Trans().Has("CacheSize"), "cache size exposed")
+
+    errors := model.ValidateKeymap(Map("Keymap", [["h", "Send({Left})"]]))
+    Assert.Equal(errors.Length, 0, "valid keymap")
+    errors := model.ValidateKeymap(Map("Keymap", [["h", "Nope()"]]))
+    Assert.True(errors.Length > 0, "unknown adapter rejected")
+    errors := model.ValidateKeymap(Map("Keymap", [["h", "Send({Left})"], ["H", "Send({Right})"]]))
+    Assert.True(errors.Length > 0, "duplicate key rejected")
+
+    model.ApplyKeymap("Keymap", [["h", "Send({Right})"]])
+    basics := model.Basic()
+    basics["Admin"] := 1
+    basics["StartUp"] := 0
+    basics["DisableOnFullScreen"] := 0
+    basics["ScriptMonitor"] := 0
+    basics["SettingMonitor"] := 0
+    basics["DoubleTapLatch"] := 0
+    basics["DoubleTapMs"] := 450
+    basics["Python"] := "C:\Python\python.exe"
+    basics["PythonTimeout"] := 20
+    basics["Proxy"] := "force"
+    basics["ShortPress"] := "Send(^{Space})"
+    basics["PanicHotkey"] := "^!Esc"
+    basics["Language"] := "en"
+    basics["MsgLevel"] := 3
+    model.ApplyBasic(basics)
+    trans := model.Trans()
+    trans["SourceLanguage"] := "ja"
+    trans["TargetLanguage"] := "en"
+    trans["MyMemoryKey"] := "test-key"
+    trans["CacheSize"] := 25
+    model.ApplyTrans(trans)
+    model.ApplySwitch([["NotePad", "notepad.exe"]])
+    managed := [["Demo", "process", "demo.exe", "", "", "", "", ""]]
+    Assert.Equal(model.ValidateManaged(managed).Length, 0, "valid managed entry")
+    model.ApplyManaged(managed)
+    Assert.True(model.ValidateManaged([["", "process", "x", "", "", "", "", ""]]).Length > 0, "managed name required")
+    Assert.True(model.ValidateManaged([["A", "process", "x", "", "", "", "", ""], ["a", "service", "S", "", "", "", "", ""]]).Length > 0, "managed duplicate rejected")
+    Assert.Equal(model.ValidateSwitch([["NotePad", "notepad.exe"]]).Length, 0, "valid switch row")
+    Assert.True(model.ValidateSwitch([["NotePad", "a"], ["notepad", "b"]]).Length > 0, "duplicate switch name rejected")
+    Assert.True(model.ValidateSwitch([["Bad=Name", "x"]]).Length > 0, "switch name with '=' rejected")
+    saved := model.Save()
+    Assert.True(saved.Ok, "settings save")
+
+    store2 := ConfigStore({Path: path, Explicit: true}, NullReporter())
+    store2.Load()
+    Assert.Equal(store2.GetRaw("Keymap", "h"), "Send({Right})", "keymap persisted")
+    Assert.Equal(store2.Get("Basic", "DoubleTapMs"), 450, "basic persisted")
+    Assert.Equal(store2.Get("Basic", "Proxy"), "force", "proxy persisted")
+    Assert.Equal(store2.Get("Basic", "ShortPress"), "Send(^{Space})", "short press persisted")
+    Assert.Equal(store2.Get("Basic", "PythonTimeout"), 20, "python timeout persisted")
+    Assert.Equal(store2.Get("Basic", "Admin"), 1, "admin persisted")
+    Assert.Equal(store2.Get("Basic", "StartUp"), 0, "startup persisted")
+    Assert.Equal(store2.Get("Basic", "Language"), "en", "language persisted")
+    Assert.Equal(store2.Get("Basic", "PanicHotkey"), "^!Esc", "panic hotkey persisted")
+    Assert.Equal(store2.Get("Notify", "MsgLevel"), 3, "message level persisted")
+    Assert.Equal(store2.Get("Trans", "SourceLanguage"), "ja", "source language persisted")
+    Assert.Equal(store2.Get("Trans", "CacheSize"), 25, "cache size persisted")
+    Assert.Equal(store2.GetRaw("Switch", "NotePad"), "notepad.exe", "switch persisted")
+    managedEntries := store2.GetManagedEntries()
+    Assert.Equal(managedEntries.Length, 1, "managed entry persisted")
+    Assert.Equal(managedEntries[1]["Name"], "Demo", "managed name persisted")
+
+    exportPath := dir . "\export.ini"
+    exported := model.Config().ExportTo(exportPath)
+    Assert.True(exported.Ok, "export in-memory config")
+    exportedText := FileRead(exportPath, "UTF-8")
+    Assert.Contains(exportedText, "[Managed.Demo]", "export includes managed entry")
+    Assert.Contains(exportedText, "DoubleTapMs=450", "export includes edited basic value")
+
+    Assert.True(model.RemoveSection("Switch"), "remove section")
+    Assert.True(model.Save().Ok, "save after remove")
+    store3 := ConfigStore({Path: path, Explicit: true}, NullReporter())
+    store3.Load()
+    Assert.False(store3.GetSection("Switch").Has("NotePad"), "switch removed")
+
+    try FileDelete(path)
+    try FileDelete(exportPath)
+    try DirDelete(dir, true)
+
+    Assert.Done()
+}

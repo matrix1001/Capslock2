@@ -1,0 +1,54 @@
+name: release-build
+
+# Manual only. This workflow never creates a GitHub Release and never pushes a
+# tag; it builds and verifies the portable zip so the eventual release uses a
+# tested artifact. Publishing stays an explicit human action.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build (must match AppVersion.Value)
+        required: true
+        default: 3.1.0
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install AutoHotkey 2.0.33
+        shell: pwsh
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'ahk-2.0.33-setup.exe'
+          Invoke-WebRequest 'https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.33/AutoHotkey_2.0.33_setup.exe' -OutFile $file
+          $expected = '1C732251B7FA979F243B49223C1FBDE510EBCE4C2EC54E0F85FB1625368095D8'
+          $actual = (Get-FileHash $file -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "AutoHotkey installer hash mismatch: $actual" }
+          Start-Process -FilePath $file -ArgumentList '/silent' -Wait
+          $exe = 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe'
+          if (-not (Test-Path $exe)) {
+            throw 'AutoHotkey 2.0.33 install did not produce AutoHotkey64.exe'
+          }
+          $installed = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($installed -notlike '2.0.33*') {
+            throw "Expected AutoHotkey 2.0.33, got $installed"
+          }
+
+      - name: Build and test
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version '${{ inputs.version }}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capslock2-v${{ inputs.version }}
+          path: |
+            dist/Capslock2-v${{ inputs.version }}.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

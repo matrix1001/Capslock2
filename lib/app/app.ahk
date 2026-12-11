@@ -1,0 +1,528 @@
+; Composition root: builds the object graph and owns lifecycle.
+class App {
+    config := ""
+    reporter := ""
+    tasks := ""
+    window := ""
+    clipboard := ""
+    process := ""
+    http := ""
+    managed := ""
+    translate := ""
+    python := ""
+    registry := ""
+    keymap := ""
+    hook := ""
+    caps := ""
+    input := ""
+    hotkeys := ""
+    popup := ""
+    tray := ""
+    watcher := ""
+    autostart := ""
+    commands := ""
+    panel := ""
+    _skipAutostart := false
+    _restarted := false
+    _safeMode := false
+    _userAdaptersLoaded := false
+    _firstRun := false
+    _startedAt := 0
+    _lastReload := 0
+    _configWarningCount := 0
+
+    __New(skipAutostart := false, safeMode := false) {
+        this._skipAutostart := skipAutostart
+        this._safeMode := safeMode
+        if safeMode
+            this._skipAutostart := true
+    }
+
+    Start(configOverride := "") {
+        this._startedAt := A_TickCount
+        this.reporter := Notifier()
+        OnError(this._OnError.Bind(this))
+        OnExit(this._OnExit.Bind(this))
+        loop A_Args.Length {
+            if (A_Args[A_Index] = "--no-autostart")
+                this._skipAutostart := true
+            else if (A_Args[A_Index] = "--restarted")
+                this._restarted := true
+            else if (A_Args[A_Index] = "--safe-mode")
+                this._safeMode := true
+        }
+        if this._safeMode
+            this._skipAutostart := true
+        localAppData := EnvGet("LOCALAPPDATA")
+        if (localAppData = "")
+            localAppData := A_AppData
+        if (configOverride != "")
+            paths := {Path: configOverride, Explicit: true}
+        else
+            paths := ConfigPaths.Resolve(A_Args, A_InitialWorkingDir, localAppData)
+        this._firstRun := not FileExist(paths.Path)
+        this.config := ConfigStore(paths, this.reporter)
+        loaded := this.config.Load()
+        this.reporter.Configure(this.config)
+        Strings.Init(this.config.Get("Basic", "Language"))
+
+        this.tasks := TaskHost((msg) => this.reporter.Error(msg, "task"))
+        this.reporter.SetTasks(this.tasks)
+
+        if (not this._safeMode and this.config.Get("Basic", "Admin") = 1 and not A_IsAdmin) {
+            if (this._restarted) {
+                this.reporter.Warn(Strings.T("已请求管理员模式，但提权未获批准；继续以普通权限运行"), "admin")
+            } else if (this._RelaunchAdmin()) {
+                return
+            } else {
+                this.reporter.Warn(Strings.T("管理员模式不可用；继续以普通权限运行"), "admin")
+            }
+        }
+
+        this.window := WindowService()
+        this.clipboard := ClipboardService()
+        this.process := ProcessService()
+        this.http := HttpClient()
+        this.managed := ManagedService(this.config, this.process, this.reporter, this.tasks)
+        this.translate := TranslateService(this.config, this.http)
+        this.python := PythonService(this.config, this.process)
+
+        this.registry := AdapterRegistry()
+        RegisterBuiltinAdapters(this.registry, this)
+        if this._safeMode
+            this.reporter.Info(Strings.T("安全模式：未加载用户适配器"))
+        else {
+            try {
+                RegisterUserAdapters(this.registry, this)
+                this._userAdaptersLoaded := true
+            } catch as e {
+                this.reporter.Error(Strings.T("user.ahk 加载失败：") . e.Message, "adapters")
+            }
+        }
+        this.keymap := KeymapService(this.registry, this.config, this.reporter)
+        this.hook := HookHost(
+            (info) => this.input.OnKeyDown(info),
+            (info) => this.input.OnKeyUp(info)
+        )
+        this.caps := CapsController(this.hook, this.keymap, this.window, this.tasks, this.reporter, this.config)
+        this.input := InputService(this.caps)
+        this.caps.StartSafety()
+        this.hotkeys := HotkeyBinder(this.input, this.reporter, () => this.ResumeIfSuspended(), () => this.Exit())
+        this.popup := TranslatePopup(this.tasks, this.hotkeys)
+
+        this.commands := this._Commands()
+        this.tray := TrayUi(this.commands, this.config, this.managed, this.input, this.reporter)
+        this.managed.AddListener(() => this.tray.UpdateState())
+        this.tray.Init()
+        if this._safeMode {
+            this.reporter.Info(Strings.T("安全模式：输入钩子和热键已禁用"))
+        } else {
+            this.hotkeys.BindAll()
+        }
+        this.hotkeys.BindPanic(this.config.Get("Basic", "PanicHotkey"))
+
+        this.watcher := ConfigWatcher(
+            this.config,
+            this.tasks,
+            () => this._OnSettingsChanged(),
+            () => this._OnScriptChanged(),
+            [A_ScriptDir . "\lib", A_ScriptDir . "\script"],
+            A_ScriptFullPath
+        )
+        this.watcher.Start()
+        this.tasks.Every("managed.refresh", 3000, () => this.managed.Refresh())
+
+        this.autostart := AutostartService(A_Startup, A_AhkPath, A_ScriptFullPath)
+        if this._firstRun and not this._skipAutostart
+            this._AskFirstRun()
+        this._EnsureAutostart()
+
+        this.reporter.Info(Strings.T("Capslock2 已启动。配置：") . this.config.Path())
+        this._ReportConfigWarnings(loaded.Warnings)
+        if not loaded.Ok
+            this.reporter.Warn(Strings.T("无法读取配置；使用默认值（保存已禁用）"), "config")
+        this._ReportKeymapWarnings()
+        this._lastReload := A_Now
+    }
+
+    _Commands() {
+        return Map(
+            "settings", () => this.ShowSettings(),
+            "diagnostics", () => this.ShowDiagnostics(),
+            "managedPanel", () => this.ShowManagedPanel(),
+            "managedStartAll", () => this.managed.StartAll(),
+            "managedStopAll", () => this.managed.StopAll(),
+            "managedStart", (name) => this.ManagedAction("start", name),
+            "managedStop", (name) => this.ManagedAction("stop", name),
+            "managedToggle", (name) => this.ManagedAction("toggle", name),
+            "managedOpenUI", (name) => this.ManagedAction("openUI", name),
+            "configFolder", () => this.OpenConfigFolder(),
+            "scriptFolder", () => this.OpenScriptFolder(),
+            "errorLog", () => this.reporter.OpenLog(),
+            "toggleFullScreen", () => this.ToggleFullScreen(),
+            "toggleStartup", () => this.ToggleStartup(),
+            "setMsgLevel", (level) => this.SetMsgLevel(level),
+            "about", () => this.ShowAbout(),
+            "reload", () => this.ReloadConfig(),
+            "reloadScript", () => this.ReloadScript(),
+            "relaunchAdmin", () => this._RelaunchAdmin(),
+            "exit", () => this.Exit(),
+            "toggleSuspend", () => this.ToggleSuspend()
+        )
+    }
+
+    ReloadConfig() {
+        loaded := this.config.Load()
+        this.reporter.Configure(this.config)
+        this.translate.Configure(this.config)
+        this.managed.Reload()
+        this.keymap.Reload()
+        this.caps.ResetUnboundNotices()
+        Strings.Init(this.config.Get("Basic", "Language"))
+        this.tray.Rebuild()
+        ; Panic is registered even in safe mode, so a reload must be able to
+        ; move or disable it without a full script reload.
+        this.hotkeys.BindPanic(this.config.Get("Basic", "PanicHotkey"))
+        this.watcher.Touch()
+        this._EnsureAutostart()
+        this._ReportConfigWarnings(loaded.Warnings)
+        if not loaded.Ok
+            this.reporter.Warn(Strings.T("无法读取配置；使用默认值（保存已禁用）"), "config")
+        else
+            this.reporter.Info(Strings.T("配置已重载"))
+        this._ReportKeymapWarnings()
+        if (this.config.Get("Basic", "Admin") = 1 and not A_IsAdmin)
+            this.reporter.Warn(Strings.T("管理员模式需要重启后生效"), "config")
+        this._lastReload := A_Now
+    }
+
+    ToggleSuspend() {
+        if this.input.IsSuspended() {
+            this.input.Resume()
+            this.reporter.Info(Strings.T("Capslock2 已恢复"))
+        } else {
+            this.input.Suspend()
+            this.reporter.Info(Strings.T("Capslock2 已暂停"))
+        }
+        this.tray.UpdateState()
+    }
+
+    ResumeIfSuspended() {
+        if not this.input.IsSuspended()
+            return
+        this.input.Resume()
+        this.reporter.Info(Strings.T("Capslock2 已恢复"))
+        this.tray.UpdateState()
+    }
+
+    ; Full script reload: needed after editing lib/*.ahk. ReloadConfig only
+    ; re-reads Settings.ini and does not replace the running code. Do not use
+    ; the built-in Reload(): it does not preserve this app's --config argument.
+    ReloadScript() {
+        target := A_AhkPath
+        if (target = "")
+            target := A_ScriptFullPath
+        command := '"' . target . '" "' . A_ScriptFullPath . '"' . this._RestartArgs()
+        if this._safeMode
+            command .= ' --safe-mode'
+        try Run(command)
+        catch as e {
+            this.reporter.Error(Strings.T("重载失败：") . e.Message, "reload")
+            return
+        }
+        this.tasks.CancelAll()
+        this.hotkeys.UnbindAll()
+        ExitApp()
+    }
+
+    ; Parameters that must survive a restart of this same script. --safe-mode
+    ; is added by the caller; it already implies --no-autostart, so that flag is
+    ; only carried when the user asked for it without safe mode. --config is
+    ; only carried when the user pinned a path, so a default-path launch cannot
+    ; become "pinned" by relaunching as administrator.
+    _RestartArgs() {
+        args := ""
+        if this.config.Explicit()
+            args .= ' --config "' . this.config.Path() . '"'
+        if this._skipAutostart and not this._safeMode
+            args .= " --no-autostart"
+        return args
+    }
+
+    Exit() {
+        this.tasks.CancelAll()
+        this.hotkeys.UnbindAll()
+        ExitApp()
+    }
+
+    ShowSettings() {
+        SettingsGui.Open(SettingsModel(this.config, this.registry, this.window), this.commands, this.reporter, this.input)
+    }
+
+    ShowDiagnostics() {
+        DiagnosticsUi.Show(() => this.Snapshot(), this.reporter, () => this.reporter.OpenLog(), () => this.OpenConfigFolder())
+    }
+
+    ShowManagedPanel() {
+        if not IsObject(this.panel)
+            this.panel := ManagedPanelUi(this.managed, this.tasks, this.reporter, this.commands)
+        this.panel.Show()
+    }
+
+    ManagedAction(action, name) {
+        switch action {
+            case "start":
+                outcome := this.managed.Start(name)
+            case "stop":
+                outcome := this.managed.Stop(name)
+            case "openUI":
+                outcome := this.managed.OpenUI(name)
+            default:
+                outcome := this.managed.Toggle(name)
+        }
+        if not outcome.Ok
+            this.ReportFailure(outcome.Failure, "managed")
+        return outcome
+    }
+
+    OpenConfigFolder() {
+        SplitPath(this.config.Path(), , &dir)
+        if (dir != "")
+            Run(dir)
+    }
+
+    OpenScriptFolder() {
+        Run(A_ScriptDir)
+    }
+
+    ToggleFullScreen() {
+        current := this.config.Get("Basic", "DisableOnFullScreen")
+        this.config.Set("Basic", "DisableOnFullScreen", current = 0 ? 1 : 0)
+        saved := this.config.Save()
+        if not saved.Ok {
+            this.config.Reload()
+            this.reporter.Warn(Strings.T("保存设置失败：") . saved.Failure.Message, "settings")
+            return
+        }
+        this.ReloadConfig()
+    }
+
+    ToggleStartup() {
+        current := this.config.Get("Basic", "StartUp")
+        this.config.Set("Basic", "StartUp", current = 0 ? 1 : 0)
+        saved := this.config.Save()
+        if not saved.Ok {
+            this.config.Reload()
+            this.reporter.Warn(Strings.T("保存设置失败：") . saved.Failure.Message, "settings")
+            return
+        }
+        this._EnsureAutostart()
+        this.tray.UpdateState()
+        this.reporter.Info(current = 0 ? Strings.T("开机启动已启用") : Strings.T("开机启动已禁用"))
+    }
+
+    SetMsgLevel(level) {
+        this.config.Set("Notify", "MsgLevel", level)
+        saved := this.config.Save()
+        if not saved.Ok {
+            this.config.Reload()
+            this.reporter.Warn(Strings.T("保存设置失败：") . saved.Failure.Message, "settings")
+            return
+        }
+        this.reporter.Configure(this.config)
+        this.tray.UpdateState()
+    }
+
+    ShowAbout() {
+        AboutUi.Show(Map(
+            "Version", AppVersion.Value,
+            "AhkVersion", A_AhkVersion,
+            "Script", A_ScriptFullPath,
+            "Config", this.config.Path(),
+            "Repo", "https://github.com/matrix1001/capslock2"
+        ))
+    }
+
+    ReportFailure(failure, context) {
+        switch failure.Code {
+            case "no_selection", "cancelled":
+                this.reporter.Info(failure.Message)
+            case "not_configured", "not_found", "access_denied", "timeout", "disabled", "network", "http_status", "api_limit", "empty", "bad_config", "too_long":
+                this.reporter.Warn(failure.Message, context)
+            default:
+                this.reporter.Error(failure.Message, context)
+        }
+    }
+
+    Snapshot() {
+        return Map(
+            "AppVersion", AppVersion.Value,
+            "AhkVersion", A_AhkVersion,
+            "Bits", A_PtrSize * 8,
+            "Uptime", Round((A_TickCount - this._startedAt) / 1000),
+            "LastReload", this._lastReload = 0 ? "-" : FormatTime(this._lastReload, "HH:mm:ss"),
+            "SafeMode", this._safeMode,
+            "Script", A_ScriptFullPath,
+            "WorkingDir", A_WorkingDir,
+            "Config", this.config.Path(),
+            "Pinned", this.config.Explicit(),
+            "ConfigReadOnly", this.config.RefuseWrite(),
+            "ConfigReadFailed", this.config.ReadFailed(),
+            "ConfigWarnings", this._configWarningCount,
+            "UserAdapters", this._safeMode ? "skipped (safe mode)" : (this._userAdaptersLoaded ? "loaded" : "failed"),
+            "MsgLevel", this.config.Get("Notify", "MsgLevel"),
+            "Proxy", this._Probe(() => ProxyRegistry.Server() . (ProxyRegistry.Enabled() ? Strings.T("（已启用）") : ""), Strings.T("代理")),
+            "Suspended", this.input.IsSuspended(),
+            "Latched", this.input.IsLatched(),
+            "Capturing", this.input.IsCapturing,
+            "Hook", this.input.HookStatus(),
+            "HookRestarts", this.input.HookRestarts(),
+            "Admin", A_IsAdmin,
+            "Layer", this.input.CurrentLayer(),
+            "CapsLock", (GetKeyState("CapsLock", "T") = 1 ? Strings.T("已开启") : Strings.T("已关闭")) . (GetKeyState("CapsLock", "P") ? Strings.T("（物理按下）") : Strings.T("（物理松开）")),
+            "Foreground", this._Probe(() => this.window.ActiveExe() . (this.window.ActiveElevated() ? Strings.T("（已提权）") : ""), Strings.T("前台")),
+            "Autostart", this._Probe(() => this._AutostartState(), Strings.T("开机启动")),
+            "KeymapDisabled", this.keymap.Warnings().Length,
+            "KeymapAdvisories", this.keymap.Advisories().Length,
+            "Managed", this.managed.Snapshot(),
+            "Warnings", this.reporter.RecentWarnings(),
+            "Errors", this.reporter.RecentErrors(),
+            "LogPath", this.reporter.LogPath()
+        )
+    }
+
+    ; One failing probe (missing export, locked registry key, COM hiccup) must
+    ; degrade that row, not blank the whole Diagnostics window.
+    _Probe(fn, label) {
+        try
+            return fn.Call()
+        catch Error as e
+            return Format(Strings.T("{}不可用（{}）"), label, e.Message)
+    }
+
+    _AutostartState() {
+        if not IsObject(this.autostart)
+            return "not initialized"
+        link := this.autostart.LinkPath()
+        if not FileExist(link)
+            return "not installed"
+        return this.autostart.Matches(link, this.config.Path()) ? "installed (this config)" : "installed (different config)"
+    }
+
+    _AskFirstRun(answer := "") {
+        text := Strings.T("Caps + h/j/k/l  -  移动光标") . "`n"
+        text .= Strings.T("Caps + 1..5      -  跳到快速窗口") . "`n"
+        text .= Strings.T("Caps + t         -  翻译选中的文本") . "`n"
+        text .= Strings.T("按住 Caps        -  在托盘提示里查看当前层") . "`n`n"
+        conflicts := this._DetectConflicts()
+        if (conflicts.Length > 0)
+            text .= Strings.T("检测到可能的冲突：") . this._JoinConflicts(conflicts) . "`n`n"
+        text .= Strings.T("要随 Windows 启动 Capslock2 吗？")
+        if (answer = "")
+            answer := MsgBox(text, Strings.T("Capslock2 - 首次运行"), "YesNo")
+        if (answer = "No") {
+            this.config.Set("Basic", "StartUp", 0)
+            saved := this.config.Save()
+            if not saved.Ok
+                this.reporter.Warn(Strings.T("无法关闭开机启动：") . saved.Failure.Message, "startup")
+        }
+    }
+
+    _DetectConflicts() {
+        conflicts := []
+        if ProcessExist("PowerToys.exe") or ProcessExist("PowerToys.KeyboardManagerEngine.exe")
+            conflicts.Push("PowerToys Keyboard Manager")
+        if ProcessExist("CapsLockX.exe")
+            conflicts.Push("CapsLockX")
+        try {
+            RegRead("HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Keyboard Layout", "Scancode Map")
+            conflicts.Push(Strings.T("Scancode Map 重映射"))
+        } catch {
+        }
+        return conflicts
+    }
+
+    _JoinConflicts(conflicts) {
+        out := ""
+        for item in conflicts
+            out .= (out = "" ? "" : ", ") . item
+        return out
+    }
+
+    _EnsureAutostart() {
+        if this._skipAutostart
+            return
+        enabled := this.config.Get("Basic", "StartUp") = 1
+        if (enabled and not this.config.Explicit()
+            and FileExist(this.autostart.LinkPath())
+            and not this.autostart.Matches(this.autostart.LinkPath(), this.config.Path())) {
+            this.reporter.Warn(Strings.T("启动快捷方式指向另一份配置；要用 --config 启动一次才能改指向"), "startup")
+            return
+        }
+        outcome := this.autostart.Ensure(this.config.Path(), enabled, this.config.Explicit())
+        if not outcome.Ok
+            this.reporter.Warn(Strings.T("更新开机启动失败：") . outcome.Failure.Message, "startup")
+    }
+
+    _OnSettingsChanged() {
+        this.tasks.After("reload", 300, () => this.ReloadConfig())
+    }
+
+    _OnScriptChanged() {
+        this.reporter.Warn(Strings.T("脚本已变更 — 请用托盘“重载脚本”生效"), "script")
+    }
+
+    _ReportConfigWarnings(warnings) {
+        this._configWarningCount := warnings.Length
+        if (warnings.Length = 0)
+            return
+        for item in warnings
+            this.reporter.Log("WARN", item.Message, "config")
+        this.reporter.Warn(Format(Strings.T("配置：{} 个警告 — 见诊断面板"), warnings.Length), "config")
+    }
+
+    _ReportKeymapWarnings() {
+        warnings := this.keymap.Warnings()
+        for item in warnings
+            this.reporter.Log("WARN", item.Failure.Message, "keymap " . item.Section . "." . item.Key)
+        if (warnings.Length > 0)
+            this.reporter.Warn(Format(Strings.T("{} 个键位绑定被禁用 — 见诊断面板"), warnings.Length), "keymap")
+
+        advisories := this.keymap.Advisories()
+        for item in advisories
+            this.reporter.Log("WARN", item.Failure.Message, "keymap " . item.Section . "." . item.Key)
+        if (advisories.Length > 0)
+            this.reporter.Warn(Format(Strings.T("{} 个按键无法被抑制 — 见诊断面板"), advisories.Length), "keymap")
+    }
+
+    _OnError(err, mode) {
+        try this.reporter.Error(Strings.T("运行时错误：") . err.Message . " @ " . err.File . ":" . err.Line, "runtime")
+        return true
+    }
+
+    _OnExit(reason, code) {
+        try this.tasks.CancelAll()
+        return 0
+    }
+
+    _RelaunchAdmin() {
+        if this._safeMode {
+            this.reporter.Warn(Strings.T("安全模式下不允许重启管理员"), "admin")
+            return false
+        }
+        if A_IsAdmin {
+            this.reporter.Info(Strings.T("Capslock2 已经以管理员身份运行"))
+            return false
+        }
+        target := A_AhkPath
+        if (target = "")
+            target := A_ScriptFullPath
+        try Run('*RunAs "' . target . '" "' . A_ScriptFullPath . '"' . this._RestartArgs() . ' --restarted')
+        catch as e {
+            this.reporter.Error(Strings.T("提权失败：") . e.Message, "admin")
+            return false
+        }
+        ExitApp()
+        return true
+    }
+}

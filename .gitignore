@@ -1,0 +1,33 @@
+Settings.ini
+.vscode
+.fitten
+*.swp
+
+# Local editor/agent settings
+.claude/
+
+# Local notes (not published)
+docs/*
+!docs/architecture.md
+
+# Scratch space: probes, one-off results, drafts. Never committed.
+temp/
+
+# Test artifacts (probes write these next to themselves)
+tests/*-result.txt
+tests/*-result2.txt
+tests/startup-test.*
+tests/test-settings.ini
+tests/dummy_probe.exe
+
+# Refactor worktree bookkeeping
+.agents/
+
+# Unit/integration test result files
+tests/**/*.result.txt
+
+# Local toolchain downloads (AHK installers, portable runtimes, backups)
+.tools/
+
+# Generated release archives
+dist/

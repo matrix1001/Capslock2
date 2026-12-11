@@ -1,0 +1,41 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install AutoHotkey 2.0.33
+        shell: pwsh
+        run: |
+          # Use the versioned release asset, not the "latest v2" channel: the
+          # hash below pins 2.0.33, so the URL must pin it too. The channel URL
+          # would break this job as soon as AutoHotkey publishes a new build.
+          $file = Join-Path $env:RUNNER_TEMP 'ahk-2.0.33-setup.exe'
+          Invoke-WebRequest 'https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.33/AutoHotkey_2.0.33_setup.exe' -OutFile $file
+          $expected = '1C732251B7FA979F243B49223C1FBDE510EBCE4C2EC54E0F85FB1625368095D8'
+          $actual = (Get-FileHash $file -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "AutoHotkey installer hash mismatch: $actual" }
+          Start-Process -FilePath $file -ArgumentList '/silent' -Wait
+          $exe = 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe'
+          if (-not (Test-Path $exe)) {
+            throw 'AutoHotkey 2.0.33 install did not produce AutoHotkey64.exe'
+          }
+          $installed = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($installed -notlike '2.0.33*') {
+            throw "Expected AutoHotkey 2.0.33, got $installed"
+          }
+
+      - name: Validate and run tests
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
