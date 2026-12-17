@@ -2,11 +2,19 @@
 #Warn All, StdOut
 #Include ..\lib\harness.ahk
 #Include ..\..\lib\core\result.ahk
+#Include ..\..\lib\core\version.ahk
 #Include ..\..\lib\core\text.ahk
 #Include ..\..\lib\core\schema.ahk
-#Include ..\..\lib\core\migrate.ahk
 #Include ..\..\lib\core\layers.ahk
+#Include ..\..\lib\vendor\json.ahk
+#Include ..\..\lib\core\json.ahk
 #Include ..\..\lib\services\config_store.ahk
+#Include ..\..\lib\services\ai.ahk
+#Include ..\..\lib\ui\ui_theme.ahk
+#Include ..\..\lib\ui\ui_placement.ahk
+#Include ..\..\lib\ui\ui_text.ahk
+#Include ..\..\lib\ui\ui_motion.ahk
+#Include ..\..\lib\ui\ui_dark.ahk
 #Include ..\..\lib\ui\keymap_dialog.ahk
 #Include ..\..\lib\ui\settings_gui.ahk
 #Include ..\lib\assert.ahk

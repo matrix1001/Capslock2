@@ -19,7 +19,8 @@ if (-not (Test-Path $ahk)) {
     $ahk = $cmd.Source
 }
 
-function Invoke-Ahk([string]$Script, [string[]]$Arguments = @()) {    $job = Start-Job -ScriptBlock {
+function Invoke-Ahk([string]$Script, [string[]]$Arguments = @()) {
+    $job = Start-Job -ScriptBlock {
         param($exe, $file, $args0)
         $all = @($args0) + @('/ErrorStdOut', ('"' + $file + '"'))
         $line = '"' + $exe + '" ' + ($all -join ' ')
@@ -114,7 +115,6 @@ $results = @()
 
 $v = Invoke-Ahk (Join-Path $root 'capslock2.ahk') @('/validate')
 $results += [pscustomobject]@{ Name = 'validate'; Ok = $v.Ok; Detail = $v.Detail }
-$results += Test-Structural 'structure/no-engine' 'Engine\.Instance'
 $results += Test-Structural 'structure/timers' 'SetTimer\s*\(' @((Join-Path $root 'lib\app\tasks.ahk'))
 $results += Test-Structural 'structure/hotkeys' '(?<![\w])Hot(key|If)\s*\(' @((Join-Path $root 'lib\app\hotkeys.ahk'))
 $results += Test-Structural 'structure/no-runwait' 'RunWait'

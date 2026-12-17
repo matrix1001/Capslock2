@@ -22,10 +22,43 @@ StartUp=1
 MsgLevel=1
 
 [Trans]
+CacheSize=50
 MyMemoryKey=
 SourceLanguage=en
 TargetLanguage=zh-CN
-CacheSize=50
+
+[AI]
+ApiKey=
+BaseUrl=https://api.deepseek.com
+CacheSize=20
+Enabled=0
+MaxInputChars=4000
+MaxTokens=800
+MaxTurns=5
+Model=deepseek-chat
+PromptHistory=
+Timeout=60
+
+[AI.Action.Translate]
+Enabled=1
+
+[AI.Action.TranslateEn]
+Enabled=1
+
+[AI.Action.Explain]
+Enabled=1
+
+[AI.Action.Summarize]
+Enabled=1
+
+[AI.Action.Polish]
+Enabled=1
+
+[AI.Action.Reply]
+Enabled=1
+
+[AI.Action.Review]
+Enabled=1
 
 [Switch]
 NotePad=notepad.exe
@@ -44,6 +77,7 @@ alt_5=QWindowBind(5)
 alt_p=ToggleProxy
 alt_r=ReloadScript
 alt_s=TestPython
+b=AiAssistant
 c=Send({Blind}^{Insert})
 down=Send({Blind}{Volume_Down})
 esc=ToggleSuspend
@@ -57,6 +91,7 @@ left=Send({Blind}#^{Left})
 o=Send({Blind}{End})
 p=Send({Blind}{PgDn})
 right=Send({Blind}#^{Right})
+s=AiMenu
 space=WindowToggleOnTop
 t=TranslateSelected
 tab=SameWindowSwitch
@@ -65,4 +100,3 @@ up=Send({Blind}{Volume_Up})
 v=Send({Blind}+{Insert})
 wheeldown=Send({Blind}{Volume_Down})
 wheelup=Send({Blind}{Volume_Up})
-

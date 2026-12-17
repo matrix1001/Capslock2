@@ -3,6 +3,11 @@
 #Include ..\lib\harness.ahk
 #Include ..\..\lib\core\reporter.ahk
 #Include ..\..\lib\core\schema.ahk
+#Include ..\..\lib\ui\ui_theme.ahk
+#Include ..\..\lib\ui\ui_placement.ahk
+#Include ..\..\lib\ui\ui_text.ahk
+#Include ..\..\lib\ui\ui_motion.ahk
+#Include ..\..\lib\ui\ui_dark.ahk
 #Include ..\..\lib\ui\notify.ahk
 #Include ..\..\lib\ui\diagnostics.ahk
 #Include ..\lib\assert.ahk

@@ -102,25 +102,6 @@ TestMain() {
         Sleep(100)
     Assert.Equal(instance.config.Get("Notify", "MsgLevel"), 3, "config watcher reloads")
 
-    scriptDir := A_ScriptDir . "\script"
-    DirCreate(scriptDir)
-    probe := scriptDir . "\watch-probe.ahk"
-    FileAppend("; probe`n", probe, "UTF-8")
-    deadline := A_TickCount + 4000
-    found := false
-    scriptChanged := Strings.T("脚本已变更 — 请用托盘“重载脚本”生效")
-    while (A_TickCount < deadline and not found) {
-        for message in capture.Messages {
-            if InStr(message, scriptChanged)
-                found := true
-        }
-        if not found
-            Sleep(100)
-    }
-    Assert.True(found, "script watcher callback fires")
-
-    try FileDelete(probe)
-    try DirDelete(scriptDir)
     try DirDelete(dir, true)
 
     Assert.Done()

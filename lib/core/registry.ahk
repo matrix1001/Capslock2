@@ -38,8 +38,6 @@ class AdapterRegistry {
         return this._byLower.Has(lower) ? this._byLower[lower] : ""
     }
 
-    Has(name) => this.Get(name) != ""
-
     Names() {
         names := []
         for lower, descriptor in this._byLower

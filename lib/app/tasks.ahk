@@ -1,4 +1,4 @@
-﻿; Every timer in the app goes through here: named, cancellable, error-guarded.
+; Every timer in the app goes through here: named, cancellable, error-guarded.
 class TaskHost {
     _onError := ""
     _timers := Map()

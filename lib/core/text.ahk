@@ -1,4 +1,4 @@
-﻿; Pure text helpers: URL encoding, punctuation trimming, truncation.
+; Pure text helpers: URL encoding, punctuation trimming, truncation.
 class TextUtil {
     static UriEncode(str) {
         static hex := "0123456789ABCDEF"

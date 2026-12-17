@@ -1,4 +1,4 @@
-﻿#Requires AutoHotkey v2.0.33+
+#Requires AutoHotkey v2.0.33+
 #Warn All, StdOut
 #Include ..\lib\harness.ahk
 #Include ..\..\lib\core\paths.ahk

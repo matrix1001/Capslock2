@@ -7,6 +7,13 @@
 #Include ..\..\lib\ui\strings_panels.ahk
 #Include ..\..\lib\ui\strings_app.ahk
 #Include ..\..\lib\ui\strings_services.ahk
+#Include ..\..\lib\ui\ui_theme.ahk
+#Include ..\..\lib\ui\ui_placement.ahk
+#Include ..\..\lib\ui\ui_text.ahk
+#Include ..\..\lib\ui\ui_dark.ahk
+#Include ..\..\lib\ui\ui_motion.ahk
+#Include ..\..\lib\ui\ai_chat_popup.ahk
+#Include ..\..\lib\app\tasks.ahk
 #Include ..\..\lib\ui\managed_panel.ahk
 #Include ..\..\lib\ui\tray.ahk
 #Include ..\lib\assert.ahk
@@ -37,6 +44,28 @@ class SmokeTasks {
         this.Timers.Delete(name)
     }
     Has(name) => this.Timers.Has(name)
+}
+
+class SmokeHotkeys {
+    TempBind(key, fn) {
+    }
+    TempUnbind(key) {
+    }
+}
+
+class TracingAiChatPopup extends AiChatPopup {
+    Repaints := 0
+    _RepaintFrame(hwnd) {
+        this.Repaints += 1
+        super._RepaintFrame(hwnd)
+    }
+}
+
+SmokeWaitResize(tasks) {
+    deadline := A_TickCount + 1500
+    while (tasks.Has("ai.popup.resize") and A_TickCount < deadline)
+        Sleep(10)
+    return not tasks.Has("ai.popup.resize")
 }
 
 class SmokeReporter {
@@ -127,6 +156,75 @@ TestMain() {
     Assert.Equal(tray._ManagedMenuText(), "Managed (1/2)", "english managed label")
     Assert.Equal(Strings.Layer("win"), "Win", "english layer name")
     Strings.Init("zh")
+
+    ; AI popup resizing: a regenerate click pins the frame to its current top
+    ; and animates the frame, transcript and composer toward the new geometry.
+    ; The window stays hidden; only the geometry and a real TaskHost timer run.
+    aiErrors := []
+    aiTasks := TaskHost((msg) => aiErrors.Push(msg))
+    aiPopup := TracingAiChatPopup(aiTasks, SmokeHotkeys())
+    answer := ""
+    loop 28
+        answer .= Format("第 {} 行：重新生成时窗口不应跳动的测试内容。`n", A_Index)
+    sourceBlock := Map("Kind", "source", "Round", 1, "Text", "来源文本")
+    readyBlocks := [sourceBlock, Map("Kind", "ai", "Round", 1, "Text", answer)]
+    busyBlocks := [sourceBlock, Map("Kind", "ai", "Round", 1, "Text", "", "Pending", true)]
+    readyView := Map("Session", 9001, "Label", "测试", "Round", 1, "MaxTurns", 5,
+        "Status", "ready", "CanFollowUp", true, "Assistant", false, "Blocks", readyBlocks)
+    busyView := Map("Session", 9001, "Label", "测试", "Round", 1, "MaxTurns", 5,
+        "Status", "busy", "CanFollowUp", false, "Assistant", false, "Blocks", busyBlocks)
+    aiPopup.SetOnRegenerate((*) => aiPopup.Show(busyView))
+    aiPopup._Create()
+    aiPopup._PrepareView(readyView)
+    aiPopup._ApplyLayout(false)
+    DetectHiddenWindows(true)
+    margin := Round(8 * aiPopup._scale)
+    aiPopup._gui.Show(Format("Hide x{} y{} w{} h{}", aiPopup._workLeft + margin,
+        aiPopup._workTop + margin, aiPopup._winW, aiPopup._winH))
+    aiPopup._shown := true
+    aiPopup._above := true
+    WinGetPos(&winX, &winY, , &winH, "ahk_id " . aiPopup._gui.Hwnd)
+    aiPopup._placedX := winX
+    aiPopup._placedY := winY
+    aiPopup._anchorX := winX + aiPopup._winW // 2
+    aiPopup._anchorY := winY + aiPopup._winH
+    aiPopup._ApplyRegion()
+    aiPopup._ApplyScrollBarState()
+    aiPopup._ApplyComposerScrollBarState()
+    aiPopup._ApplyScroll()
+    aiPopup._SyncKeys()
+    aiPopup._composerBorder.GetPos(, &composerBefore)
+    animate := UiMotion.animationsEnabled()
+
+    aiPopup._InvokeRegenerate()
+    Assert.False(aiPopup._above, "regenerate pins the popup anchor")
+    Assert.True(aiPopup._view["Status"] = "busy", "regenerate callback updates the view")
+    if animate {
+        WinGetPos(, , , &heightAtClick, "ahk_id " . aiPopup._gui.Hwnd)
+        aiPopup._composerBorder.GetPos(, &composerAtClick)
+        Assert.Equal(heightAtClick, winH, "resize animation starts from the old height")
+        Assert.Equal(composerAtClick, composerBefore, "resize animation starts from the old controls")
+    }
+    Assert.True(SmokeWaitResize(aiTasks), "regenerate resize finishes")
+    WinGetPos(&topAfterBusy, , , &busyHeight, "ahk_id " . aiPopup._gui.Hwnd)
+    aiPopup._composerBorder.GetPos(, &composerBusy)
+    Assert.Equal(topAfterBusy, winY, "regenerate keeps the frame top fixed")
+    Assert.True(busyHeight != winH, "regenerate changes the frame height")
+    Assert.True(composerBusy != composerBefore, "regenerate moves the lower controls")
+    Assert.True(aiPopup.Repaints > 0, "animated resizing repaints the frame and its children")
+
+    aiPopup.Show(readyView)
+    if animate {
+        WinGetPos(, , , &heightAtReady, "ahk_id " . aiPopup._gui.Hwnd)
+        Assert.Equal(heightAtReady, busyHeight, "new answer starts from the busy height")
+    }
+    Assert.True(SmokeWaitResize(aiTasks), "answer resize finishes")
+    WinGetPos(&topAfterReady, , , &readyHeight, "ahk_id " . aiPopup._gui.Hwnd)
+    Assert.Equal(topAfterReady, winY, "new answer keeps the fixed top")
+    Assert.Equal(readyHeight, winH, "new answer restores the ready height")
+    aiPopup.Dismiss()
+    DetectHiddenWindows(false)
+    Assert.Equal(aiErrors.Length, 0, "AI popup animation timers produce no errors")
 
     Assert.Done()
 }

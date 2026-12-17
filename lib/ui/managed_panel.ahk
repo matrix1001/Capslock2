@@ -24,7 +24,8 @@ class ManagedPanelUi {
         }
 
         g := Gui(, Strings.T("Capslock2 后台托管"))
-        g.SetFont("s10", "Segoe UI")
+        g.BackColor := "c" . UiTheme.Bg
+        g.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
         list := g.Add("ListView", "x10 y10 w580 h240 Grid -Multi", [Strings.T("名称"), Strings.T("状态"), Strings.T("详情")])
         list.ModifyCol(1, 120)
         list.ModifyCol(2, 110)
@@ -37,16 +38,19 @@ class ManagedPanelUi {
         g.Add("Button", "x440 y260 w70", Strings.T("刷新")).OnEvent("Click", (*) => this.Refresh())
         g.Add("Button", "x520 y260 w70", Strings.T("关闭")).OnEvent("Click", (*) => this.Close())
         g.OnEvent("Close", this._OnClose.Bind(this))
+        g.OnEvent("Escape", (*) => this.Close())
 
         this._gui := g
         this._list := list
         this._Fill()
+        UiDark.Apply(g)
         ; Tests build the controls with a hidden window; production keeps the
         ; default visible path.
         if hidden
             g.Show("w600 h300 Hide")
         else
             g.Show("w600 h300")
+        UiDark.AfterShow(g)
         this._tasks.Every("managed.panel", 1000, this.Refresh.Bind(this))
     }
 
@@ -54,9 +58,16 @@ class ManagedPanelUi {
         if not IsObject(this._list)
             return
         entries := this._managed.GetEntries()
-        if (this._list.GetCount() != entries.Length) {
-            this._Fill()
-            return
+        ; Grow/shrink at the end instead of clearing the whole list: the
+        ; selection and scroll position survive a refresh.
+        count := this._list.GetCount()
+        while (count > entries.Length) {
+            this._list.Delete(count)
+            count -= 1
+        }
+        while (count < entries.Length) {
+            this._list.Add(, "", "", "")
+            count += 1
         }
         row := 1
         for entry in entries {

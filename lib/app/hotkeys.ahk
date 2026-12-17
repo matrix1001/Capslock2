@@ -18,7 +18,10 @@ class HotkeyBinder {
 
     TempBind(key, fn) {
         try {
-            Hotkey(key, fn)
+            ; "On" matters: TempUnbind disables the hotkey, and registering a
+            ; new callback later does not re-enable it by itself. Without this,
+            ; the second menu/picker use would have dead temporary hotkeys.
+            Hotkey(key, fn, "On")
             this._temp[key] := true
         } catch as e {
             this._reporter.Error(Strings.T("临时热键 ") . key . Strings.T(" 注册失败：") . e.Message)
@@ -69,7 +72,7 @@ class HotkeyBinder {
             this._panicKey := ""
             return
         }
-        try Hotkey(key, this._OnPanicHotkey.Bind(this))
+        try Hotkey(key, this._OnPanicHotkey.Bind(this), "On")
         catch as e {
             this._reporter.Error(Strings.T("热键 ") . key . Strings.T(" 注册失败：") . e.Message)
             return
@@ -107,7 +110,7 @@ class HotkeyBinder {
 
     _Bind(key, fn) {
         try {
-            Hotkey(key, fn)
+            Hotkey(key, fn, "On")
             this._keys.Push(key)
         } catch as e {
             this._reporter.Error(Strings.T("热键 ") . key . Strings.T(" 注册失败：") . e.Message)

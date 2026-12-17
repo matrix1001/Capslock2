@@ -142,10 +142,26 @@ class WindowService {
             return ""
     }
 
-    ActiveClass() {
-        try return WinGetClass("A")
+    ExeOf(hwnd) {
+        if not hwnd
+            return ""
+        try return WinGetProcessName("ahk_id " . hwnd)
         catch
             return ""
+    }
+
+    TitleOf(hwnd) {
+        if not hwnd
+            return ""
+        try return WinGetTitle("ahk_id " . hwnd)
+        catch
+            return ""
+    }
+
+    ActiveHwnd() {
+        try return WinGetID("A")
+        catch
+            return 0
     }
 
     ; UIPI: a non-elevated hook cannot see an elevated foreground window. The

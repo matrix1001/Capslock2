@@ -4,7 +4,6 @@
 #Include ..\..\lib\core\result.ahk
 #Include ..\..\lib\core\reporter.ahk
 #Include ..\..\lib\core\schema.ahk
-#Include ..\..\lib\core\migrate.ahk
 #Include ..\..\lib\core\keymap.ahk
 #Include ..\..\lib\core\layers.ahk
 #Include ..\..\lib\core\registry.ahk
@@ -38,6 +37,24 @@ TestMain() {
     Assert.True(model.Basic().Has("PanicHotkey"), "panic hotkey exposed")
     Assert.True(model.Trans().Has("SourceLanguage"), "trans values")
     Assert.True(model.Trans().Has("CacheSize"), "cache size exposed")
+    Assert.True(model.Ai().Has("BaseUrl"), "AI values exposed")
+    Assert.True(model.Ai().Has("MaxTurns"), "AI max turns exposed")
+    aiRows := model.AiRows()
+    Assert.Equal(aiRows.Length, 7, "AI actions seeded")
+    Assert.Equal(aiRows[1][1], "Translate", "AI actions keep file order")
+    Assert.Equal(aiRows[1].Length, 8, "AI action rows carry model, token, temperature and favorite fields")
+    Assert.True(model.IsDefaultAiAction("Explain"), "seeded id has a default prompt")
+    Assert.False(model.IsDefaultAiAction("custom"), "custom id has no default prompt")
+    Assert.Equal(model.ValidateAi([["tag", "标签", 1, "请处理"]]).Length, 0, "valid AI action")
+    Assert.True(model.ValidateAi([["", "", 1, "x"]]).Length > 0, "AI action name required")
+    Assert.True(model.ValidateAi([["bad name", "", 1, "x"]]).Length > 0, "AI action name charset")
+    Assert.True(model.ValidateAi([["mine", "", 1, ""]]).Length > 0, "custom AI action needs a prompt")
+    Assert.True(model.ValidateAi([["translate", "", 1, ""], ["Translate", "", 1, ""]]).Length > 0, "duplicate AI action rejected")
+    Assert.True(model.ValidateAi([["__prompt__", "", 1, "x"]]).Length > 0, "reserved AI action id rejected")
+    Assert.Equal(model.ValidateAi([["tag", "tag", 1, "prompt", "deepseek-reasoner", "512", "0.3", 1]]).Length, 0, "valid AI action overrides")
+    Assert.True(model.ValidateAi([["tag", "tag", 1, "prompt", "", "10", "", 0]]).Length > 0, "AI action max tokens range")
+    Assert.True(model.ValidateAi([["tag", "tag", 1, "prompt", "", "", "2.5", 0]]).Length > 0, "AI action temperature range")
+    Assert.True(model.ValidateAi([["tag", "tag", 1, "prompt", "bad`nmodel", "", "", 0]]).Length > 0, "AI model cannot contain a newline")
 
     errors := model.ValidateKeymap(Map("Keymap", [["h", "Send({Left})"]]))
     Assert.Equal(errors.Length, 0, "valid keymap")
@@ -70,6 +87,20 @@ TestMain() {
     trans["CacheSize"] := 25
     model.ApplyTrans(trans)
     model.ApplySwitch([["NotePad", "notepad.exe"]])
+    ai := model.Ai()
+    ai["Enabled"] := 1
+    ai["BaseUrl"] := "http://127.0.0.1:11434/v1"
+    ai["Model"] := "qwen"
+    ai["ApiKey"] := "local"
+    ai["Timeout"] := 30
+    ai["MaxInputChars"] := 2000
+    ai["MaxTokens"] := 400
+    ai["MaxTurns"] := 7
+    ai["CacheSize"] := 5
+    model.ApplyAi(ai, [
+        ["Review", "审查", 1, "", "deepseek-reasoner", "1200", "0.2", 1],
+        ["todo", "待办", 0, "请提取待办", "", "", "", 0]
+    ])
     managed := [["Demo", "process", "demo.exe", "", "", "", "", ""]]
     Assert.Equal(model.ValidateManaged(managed).Length, 0, "valid managed entry")
     model.ApplyManaged(managed)
@@ -78,6 +109,7 @@ TestMain() {
     Assert.Equal(model.ValidateSwitch([["NotePad", "notepad.exe"]]).Length, 0, "valid switch row")
     Assert.True(model.ValidateSwitch([["NotePad", "a"], ["notepad", "b"]]).Length > 0, "duplicate switch name rejected")
     Assert.True(model.ValidateSwitch([["Bad=Name", "x"]]).Length > 0, "switch name with '=' rejected")
+    Assert.True(model.ValidateSwitch([["NotePad", ""]]).Length > 0, "switch match required")
     saved := model.Save()
     Assert.True(saved.Ok, "settings save")
 
@@ -95,6 +127,20 @@ TestMain() {
     Assert.Equal(store2.Get("Notify", "MsgLevel"), 3, "message level persisted")
     Assert.Equal(store2.Get("Trans", "SourceLanguage"), "ja", "source language persisted")
     Assert.Equal(store2.Get("Trans", "CacheSize"), 25, "cache size persisted")
+    Assert.Equal(store2.Get("AI", "Model"), "qwen", "AI model persisted")
+    Assert.Equal(store2.Get("AI", "MaxTurns"), 7, "AI max turns persisted")
+    Assert.Equal(store2.Get("AI", "CacheSize"), 5, "AI cache persisted")
+    aiEntries := store2.GetAiActions()
+    Assert.Equal(aiEntries.Length, 2, "AI actions persisted")
+    Assert.Equal(aiEntries[1]["Id"], "Review", "AI action order persisted")
+    Assert.Equal(aiEntries[2]["Id"], "todo", "AI action id persisted")
+    Assert.False(aiEntries[2]["Enabled"], "disabled AI action persisted")
+    Assert.Equal(aiEntries[2]["Prompt"], "请提取待办", "AI action prompt persisted")
+    Assert.Equal(aiEntries[1]["Model"], "deepseek-reasoner", "AI action model override persisted")
+    Assert.Equal(aiEntries[1]["MaxTokens"], "1200", "AI action max tokens persisted")
+    Assert.Equal(aiEntries[1]["Temperature"], "0.2", "AI action temperature persisted")
+    Assert.True(aiEntries[1]["Favorite"], "pinned AI action persisted")
+    Assert.False(aiEntries[2]["Favorite"], "unpinned AI action persisted")
     Assert.Equal(store2.GetRaw("Switch", "NotePad"), "notepad.exe", "switch persisted")
     managedEntries := store2.GetManagedEntries()
     Assert.Equal(managedEntries.Length, 1, "managed entry persisted")

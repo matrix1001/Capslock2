@@ -1,4 +1,4 @@
-; Single source of defaults, types and validation rules for [Basic]/[Notify]/[Trans].
+; Single source of defaults, types and validation rules for the core sections.
 class ConfigSchema {
     static Version := 2
     static _sections := ""
@@ -34,6 +34,18 @@ class ConfigSchema {
                 "TargetLanguage", {Type: "string", Default: "zh-CN", Label: "Target language"},
                 "MyMemoryKey", {Type: "string", Default: "", Label: "MyMemory key/email"},
                 "CacheSize", {Type: "int", Default: 50, Min: 0, Max: 500, Label: "Translation cache entries (0 = off)"}
+            ),
+            "AI", Map(
+                "Enabled", {Type: "bool", Default: 0, Label: "Enable AI actions"},
+                "BaseUrl", {Type: "string", Default: "https://api.deepseek.com", Label: "Base URL"},
+                "Model", {Type: "string", Default: "deepseek-chat", Label: "Model"},
+                "ApiKey", {Type: "string", Default: "", Label: "API key"},
+                "Timeout", {Type: "int", Default: 60, Min: 5, Max: 300, Label: "AI timeout (s)"},
+                "MaxInputChars", {Type: "int", Default: 4000, Min: 100, Max: 20000, Label: "Max input characters"},
+                "MaxTokens", {Type: "int", Default: 800, Min: 64, Max: 8192, Label: "Max output tokens"},
+                "MaxTurns", {Type: "int", Default: 5, Min: 1, Max: 20, Label: "Max conversation turns"},
+                "CacheSize", {Type: "int", Default: 20, Min: 0, Max: 200, Label: "AI cache entries (0 = off)"},
+                "PromptHistory", {Type: "string", Default: "", Label: "Prompt history (JSON)"}
             )
         )
     }

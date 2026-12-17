@@ -3,7 +3,7 @@
 # The version in lib/core/version.ahk is the single source of truth: this
 # script refuses to build when -Version and AppVersion.Value disagree.
 param(
-    [string]$Version = '3.1.0',
+[string]$Version = '3.2.0',
     [switch]$SkipTests
 )
 
@@ -49,12 +49,18 @@ $items = @(
     'README-EN.md',
     'FAQ.md',
     'CHANGELOG.md',
+    'docs/guide.md',
+    'docs/guide-en.md',
+    'docs/architecture.md',
     'Settings.ini.example'
 )
 foreach ($item in $items) {
     $source = Join-Path $root $item
     if (-not (Test-Path $source)) { throw "Missing release input: $item" }
-    Copy-Item $source (Join-Path $stage $item) -Recurse -Force
+    $destination = Join-Path $stage $item
+    $parent = Split-Path -Path $destination -Parent
+    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    Copy-Item $source $destination -Recurse -Force
 }
 
 if (Test-Path (Join-Path $stage 'Settings.ini')) {
@@ -82,7 +88,9 @@ $required = @(
     'lib/ui/settings_gui.ahk',
     'lib/ui/strings.ahk',
     'lib/ui/strings_settings.ahk',
-    'assets/screenshots/settings.png',
+    'assets/gifs/cursor-zh.gif',
+    'docs/guide.md',
+    'docs/guide-en.md',
     'FAQ.md',
     'CHANGELOG.md',
     'LICENSE',

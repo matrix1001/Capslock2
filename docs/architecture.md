@@ -1,370 +1,133 @@
-# Capslock2 架构基线（2026-12-09）
+# Capslock2 架构
 
-> **状态（2026-12-09 重构后）**：第 2–7 节描述的是重构前实现（`Engine`、全局适配函数、旧模块），已删除，保留为历史记录；当前实现以第 10 节和 `AGENTS.md` 为准。第 8 节的决策 1–10 仍是当前依据。
-> 第 2–7 节只用于追溯重构动机，不要按它写新代码。改动架构后请同步更新第 10 节。
-> 其余 `docs/` 文件是本地排障/复盘记录，不入库。
+> 当前实现的架构基线。历史版本见 git history；本文只描述现在必须保持的边界和契约。
 
 ## 1. 约束
 
-- AutoHotkey v2，仅 Windows，解释执行，无构建步骤。
-- 单进程、单脚本入口；`#Include` 是文本拼接，包含顺序有意义。
-- 全部按键绑定来自 `Settings.ini`，键位字符串在加载/保存时解析，按键只调用已注册适配器。
-- 主线程 + AHK 定时器模型：`TaskHost` 是唯一 `SetTimer` 入口，耗时/可重入工作一律 `SetTimer(fn, -1)`。
+- AutoHotkey v2，仅 Windows 10 1809+，解释执行，无构建步骤。
+- 单进程、单入口；`#Include` 是文本拼接，包含顺序有意义。
+- 全部按键绑定来自 `Settings.ini`；键位字符串在加载/保存时解析，按键只调用已注册适配器。
+- 不引入安装器、后台服务、遥测、插件系统、DI 容器、事件总线或 2.1 模块。
+- 内部 API 可直接调整，不提供 shim/别名；用户可见面只有 INI、键位语法、`lib/user.ahk` 和 CLI。
 
-## 2. 运行时骨架（重构前）
+## 2. 分层与 include
 
-`capslock2.ahk` 是组合根（composition root）：
-
-1. `#Requires` / `#Warn` / `#SingleInstance Force`，安装键鼠钩子，`SetWorkingDir(A_ScriptDir)`；
-2. 按依赖顺序 `#Include` 15 个 `lib/*.ahk`；
-3. `Engine().Init()` 构造并初始化各模块；
-4. 注册无法被 InputHook 抑制的静态热键：CapsLock down/up、`#HotIf IsCapturing` 下的滚轮、`#HotIf BlockWinKeys` 下的 LWin/RWin。
-
-`Engine`（`lib/engine.ahk`）是单例 + service locator：
-
-- 持有 `config / notify / managed / window / translate / input / tray`；
-- `Init` 决定模块初始化顺序；
-- `OnHotReload` 重读配置并重建 `notify`/`translate`，刷新 managed/input/tray；
-- `OnSuspend` 切换输入层暂停状态。
-
-## 3. 模块分层（重构前，已删除）
-
-| 层 | 文件 | 职责 |
-|---|---|---|
-| 基础设施 | `config.ahk` | 配置路径解析、INI 读写/剪枝、默认值、变更监控、自启链接、提权 |
-| | `input.ahk` | CapsLock 状态机、InputHook、键名归一化、修饰层前缀、键位解析/分发、锁定层 |
-| | `window.ahk` | 窗口激活/启动、QWindow、同进程切换、置顶、全屏检测 |
-| | `helpers.ahk` | HTTP、代理注册表、剪贴板取词、隐藏启动进程 |
-| 服务 | `managed.ahk` + `managed_panel.ahk` | `[Managed.*]` 探测、排队启停、状态定时器、面板视图 |
-| | `translate.ahk` | MyMemory 翻译、暗色结果弹窗 |
-| | `python.ahk` | 临时脚本 → 隐藏 bat → 有界等待 → 清理 |
-| UI | `notify.ahk` | 通知 GUI、级别钳制、最近错误环形缓冲、错误日志 |
-| | `tray.ahk` | 托盘菜单/图标/提示、重载/暂停/设置入口 |
-| | `settings_gui.ahk` | 4 标签编辑器、应用层键位、导入导出、保存校验 |
-| | `diagnostics.ahk` | 只读健康面板 |
-| 适配层 | `functions.ahk` | 25 个全局适配函数，键位字符串的落点 |
-| 装配 | `engine.ahk` | 单例、初始化顺序、热重载/暂停 |
-
-## 4. 关键链路（重构前）
-
-### 按键
-
-```
-*CapsLock hotkey
-  → InputMgr.OnCapsDown()        全屏/暂停判断，记录 Alt/Win 预按下状态
-  → InputHook (V 模式, +S 抑制)  字母/数字/符号
-  → _GetModifierPrefix()          base / alt_ / win_（Alt 优先）
-  → 键位查找                       应用层 [Keymap_<exe>] 优先，回退 [Keymap]
-  → _Dispatch("Fn(args)")         缓存解析结果
-  → SetTimer(adapter, -1)         线程化
-  → functions.ahk → Engine.Instance.<service>
-```
-
-短按（<250ms 且未消费按键）走 `[Basic] ShortPress=`；双击 Caps 进入锁定层，Esc 或再次短按退出。
-
-### 配置
-
-```
-Config.ResolvePath(): --config → 启动目录 Settings.ini（兼容）→ %LOCALAPPDATA%\Capslock2\Settings.ini
-  → INI 读取 + 默认值
-  → 各模块按需 Get(section, key, default)
-```
-
-`SettingMonitor` / `ScriptMonitor` 以 1s 轮询 `A_ScriptDir`；变化只提示，用户确认后 `OnHotReload`。
-
-### Managed
-
-```
-[Managed.*] Kind=process|task|service
-  → _Probe() 只读状态（process 查 PID / task 查 schtasks / service 查 sc query）
-  → Start/Stop: SetTimer(-1) 排队 → _RunStart/_RunStop → _WaitFor(5s/30s)
-  → 状态定时器 3s 刷新；面板 1s 刷新（懒创建，自带定时器）
-```
-
-## 5. 依赖方向（重构前）
-
-- `Engine` 依赖所有模块；模块反过来通过 `Engine.Instance` 取 `notify` / `config` / `tray`，形成环：
-  - `config.ahk` 8 处（通知托盘刷新、错误提示）
-  - `settings_gui.ahk` 9 处（重载、通知、窗口激活）
-  - `translate.ahk` 3 处、`python.ahk` 4 处、`input.ahk` 3 处、`functions.ahk` 24 处
-- 纯逻辑与副作用同处一类：`input.ahk` 同时做解析、状态机、钩子和分发；`config.ahk` 同时做路径、存储、监控、自启、提权。
-- 类名与全局函数名共享一个命名空间（`ManagedPanel` 适配函数 vs `ManagedPanelGui` 类）。
-
-## 6. 已知架构问题（重构前，均已由 v4 处理）
-
-1. **Service locator 环依赖**：模块无法单独构造，探针只能写 `FakeConfig`/`FakeNotify` 桩；初始化顺序隐式且集中在 `Engine.Init`。
-2. **动态函数名分发**：`%fnName%(params*)` 无注册表、无加载期校验；拼错只在按键时报错，且与类/全局函数抢名字。
-3. **`InputMgr` 偏大**（约 470 行）：钩子生命周期、状态机、键名解析、分发、锁定层混在一起。
-4. **`Config` 偏大**（约 380 行）：路径解析、INI、默认值、监控、自启、提权；默认值散落在 30+ 个 `Get(..., default)` 调用点。
-5. **配置无 schema/版本/迁移**：字段类型靠调用点约定，未来改结构没有升级路径。
-6. **定时器生命周期靠约定**：18 处 `SetTimer`，谁创建谁取消分散在各模块；面板已踩过叠加定时器的坑。
-7. **测试是集成探针**：多数只写结果文件、靠人看；没有纯逻辑单测，CI 价值有限。
-8. **`#Include` 顺序手工维护**：类继承/静态初始化对顺序敏感，`#Warn VarUnset` 被降级到调试器来掩盖告警。
-
-## 7. 测试与发布（重构前）
-
-- `tests/run-tests.ps1`：`/validate` + 16 个探针（历史数据；当前是 32 个单元/集成测试 + 5 个结构闸门 = 38 项）。
-- 探针自带 `Fake*` 桩，`#Include ..\lib\…`，结果写 `tests/*-result.txt`（gitignored）。
-- 仍缺：断言化、CI、真实键盘路径自动化（InputHook 忽略合成输入）。
-- 公开仓库停在 2026-05-30（未发布）；到 2026-12-11，本地 `dev` 领先 `origin/main` 90+ 个提交，发布快照在本地 `main` + tag `v3.1.0` 上，两者都未推送。
-
-## 8. 讨论议程与决策记录
-
-按 9 项、三轮推进；每项定稿后追加到本节，未定项的结论以「讨论中」标记。
-
-| 轮次 | # | 主题 | 状态 |
-|---|---|---|---|
-| 骨架 | 1 | 约束与兼容边界 | ✅ 已定 |
-| | 2 | 分层与目录 | ✅ 已定 |
-| | 3 | 装配、生命周期与并发 | ✅ 已定（决策 4） |
-| 核心 | 4 | 配置模型 | ✅ 已定（决策 5） |
-| | 5 | 键位与适配器 | ✅ 已定（决策 6） |
-| | 6 | 输入管线 | ✅ 已定（决策 7） |
-| 落地 | 7 | 服务层 | ✅ 已定（决策 8） |
-| | 8 | UI 层 | ✅ 已定（决策 9） |
-| | 9 | 测试与迁移 | ✅ 已定（决策 10） |
-
-### 决策 1：约束与兼容边界（2026-12-09，已定）
-
-内部 API（类名、函数名、`Engine.Instance`、文件位置）全部可改，不做 shim、不留别名。
-
-用户可见面：
-
-| 面 | 决定 |
-|---|---|
-| `Settings.ini` | 保留 INI 格式；新增 `[Meta] Version`，加载时一次性迁移；迁移后删除所有旧分支 |
-| 键位语法 | 保留 `FunctionName(args)`；解析从运行时前移到加载/保存时 |
-| CLI / 路径 | 只保留 `--config`；删除「启动目录 `Settings.ini`」兼容分支；默认 `%LOCALAPPDATA%\Capslock2\Settings.ini` |
-| 扩展点 | 只保留单一可选 `lib/user.ahk`，在其中向适配器注册表登记函数；不再支持往 `lib/` 任意加文件并在入口 `#Include` |
-| 运行时 | `#Requires AutoHotkey v2.0.33+`；Windows 10 1809+ |
-
-质量门槛（硬）：`/validate` 退出 0；`#Warn All, StdOut` 无输出；`Engine.Instance` 只允许出现在入口和 App 内部；无全局适配函数；`SetTimer` 只经 `TaskHost`；错误回调只写日志 + 非模态提示。
-质量门槛（软）：单文件 ≤ 300 行（core ≤ 200）；冷启动 < 500ms；配置热重载 < 200ms。
-
-允许的行为变更：未知适配器/参数个数不符在加载或保存时报错并禁用该条；非法配置值回落默认值并警告；设置 GUI 走「模型校验 → 写盘 → 触发重载」。
-
-### 决策 2：分层与目录（2026-12-09，已定）
+`lib/bootstrap.ahk` 是唯一的 include 顺序来源：
 
 ```text
-capslock2.ahk                 入口：运行时要求、单实例、钩子、include bootstrap、App().Start()
-lib/
-  bootstrap.ahk               唯一的 include 顺序来源
-  user.ahk                    可选扩展桩：RegisterUserAdapters(registry, app)
-  vendor/json.ahk             第三方 JSON（保留原许可头）
-  core/                       result / version / text / reporter / paths / schema / registry / keymap / layers
-  platform/                   hook / window / http / system（剪贴板+进程+代理）
-  services/                   config / input / managed / translate / python
-  ui/                         notify / tray / settings_model / settings_gui / diagnostics /
-                              about / managed_panel / translate_popup
-  app/                        app / tasks / hotkeys / adapters
+core → platform → services → ui → app → user.ahk
 ```
 
-规则：
+- `core/`：纯逻辑，不碰 OS/GUI/钩子/文件；`Result`/`Failure`、schema、keymap 解析、registry、layers、paths、text、JSON。
+- `platform/`：Windows/AHK 副作用；clipboard、process、window、WinHTTP、InputHook、autostart。
+- `services/`：config、keymap、Caps 状态机、input facade、managed、translate、ai、python。
+- `ui/`：strings、notify、tray、settings model/GUI、dialogs、diagnostics、about、managed panel、result popup、AI action menu。
+- `app/`：`TaskHost`、`HotkeyBinder`、内置适配器、`App` 组合根。
 
-1. 依赖只向内：`core ← platform ← services ← ui`；`app` 是唯一可以用全部模块的组合根。
-2. `core` 纯逻辑，不碰 OS/GUI/钩子/文件；`platform` 收口所有副作用，可被 fake 替换。
-3. `services` 不 include `ui`，只依赖 `Reporter` 契约；不直接 `SetTimer`（用注入的 `TaskHost`）。
-4. `SetTimer` 只在 `app/tasks.ahk`；`Hotkey()`/`HotIf()` 只在 `app/hotkeys.ahk`；`#Include` 只在 `bootstrap.ahk` 和入口一行。
-5. 命名：文件 snake_case 领域名，一文件一主类，类 PascalCase，私有 `_camelCase`；接受 `ConfigStore`/`ConfigSchema`/`ConfigPaths`/`SettingsModel`/`SettingsUi` 这类职责后缀。
-6. `helpers.ahk` 拆四个（http/system/window/hook），不是六个；`json.ahk` 移到 `vendor/`。
-7. `core/reporter.ahk` 定义 `Reporter` 契约 + `NullReporter`，`Notifier` 实现；服务永远看不到 UI 类型。
+依赖只向内：`core ← platform ← services ← ui`；`app` 可以依赖全部模块。服务不 include UI，UI 不引用 `App`。
 
-注：等 2.1 转 beta/稳定后再把 `bootstrap.ahk` 与 `#Include` 机械迁移为 `#Module`/`#Import`，上面的树和依赖规则不变。
+## 3. 组合根与生命周期
 
-### 决策 3：运行时基线与 JSON（2026-12-09，已定）
+`capslock2.ahk` 只负责运行时指令、钩子、`#Include lib\bootstrap.ahk`、`App().Start()`。
 
-- **运行时**：稳定线 **2.0.33**（2026-11-28），`#Requires AutoHotkey v2.0.33+`；Windows 10 1809+。
-- **不采用 2.1-alpha**：模块/无模态菜单等特性等 beta/稳定后再迁移；代码按「模块就绪」写（一文件一职责、显式构造依赖、无全局状态）。
-- **本机已升级** 2.0.17 → 2.0.33（安装包 SHA256 与 GitHub release digest 一致）；当时旧版保留在 `C:\Program Files\AutoHotkey\v2.0.17`（该目录后来已移除，回滚运行时需重装 2.0.17）。
-- **升级后验证**：`/validate` + 16 个探针 17/17 通过；真键盘路径（Caps 前缀、key-up、Alt/Win）需人工复测，不能由探针代替。
-- **JSON**：AHK 没有官方内置（2.0.33 与 2.1-alpha.40 都没有）。保留 Jxon 于 `lib/vendor/json.ahk`，加 `lib/core/json.ahk` 门面 `Json.Parse` / `Json.Stringify`，业务代码只依赖门面；给 MyMemory 响应加 fixture 单测。
-- **2.0.33 采纳**：动态 `Hotkey()`/`HotIf()`、`OnError`/`OnExit`、`InputHook.KeyOpt`、`Map`/`Array`、`Property` getter、自定义 `Error`、`#Warn All`。
-- **2.1 再评估**：Modules、无模态菜单、per-monitor DPI、InputHook H、`A_KeybdHookInstalled`、`WinGetEnabled`/`WinGetAlwaysOnTop`、`Error.Show`、`unset`/`?`/`??`。
-- **明确不用**：Struct/类型化属性/虚引用、CallbackCreate 数组、RegExReplace 回调、ATan2。
-
-### 决策 4：装配、生命周期、并发与告警（2026-12-09，已定）
-
-**装配**：`App` 是组合根，显式字段 + 构造注入；模块不引用 `App`；UI 只接收命令表/回调（`Map("reload", ...)`），不接收 `App` 实例。
-
-**热键**：`HotkeyBinder` 用 `Hotkey()`/`HotIf()` 动态注册，启动时绑定、退出解绑；注册失败记录告警但不阻塞启动。
-
-**并发**：`TaskHost` 是唯一 `SetTimer` 入口：
+`App` 构造并持有对象图：
 
 ```text
-Every(name, period, fn)   周期任务；同名重复调用 = 替换
-After(name, delay, fn)    一次性任务；同名 = 覆盖
-Cancel(name) / CancelAll()
+Notifier → ConfigStore → TaskHost → platform → services → registry → UI → hotkeys → watcher
 ```
 
-规则：任务命名、统一异常兜底（带任务名）、钩子/热键回调只改状态、耗时工作一律 `After(0, ...)`。
+- `Start` 顺序固定：配置路径 → Notifier/Config → 管理员重启（如需）→ TaskHost → platform → services → adapters → UI → hotkeys → timers → autostart → 首次运行检查。
+- `ReloadConfig` 只重读配置并重配 notifier/translate/ai/strings，重载 managed/keymap/caps，重新绑定 panic，刷新托盘和 autostart；不重建服务。
+- `ReloadScript` 用同一 `--config`/`--safe-mode` 参数重启进程。
+- `--safe-mode` 不安装 InputHook/热键、不加载 `user.ahk`、不改 autostart，但保留托盘、设置、诊断和 panic 热键。
+- `--config <path>` 或 `%LOCALAPPDATA%\Capslock2\Settings.ini`；没有启动目录 fallback。
 
-**生命周期**：`Start` / `ReloadConfig`（原地重配 + 原子换配置 + 300ms 防抖）/ `ToggleSuspend` / `Exit`。启动顺序固定：路径 → Notifier → Config.Load → Admin 重启 → TaskHost → platform → services → adapters → UI → hotkeys → timers → 自启检查。
+## 4. 配置
 
-**错误边界**：全局 `OnError` + `OnExit`；永不弹模态；`Reporter` 分级；任务/服务异常带上下文写日志。
+- `ConfigSchema` 是 `[Basic]`/`[Notify]`/`[Trans]`/`[AI]` 的类型、默认值和校验规则的唯一来源；`Get("Basic", "DoubleTapMs")` 返回类型化值，未知键抛 `ConfigError`。
+- `ConfigStore` 负责读取、规范化、原子保存（`.tmp` + `FileMove`）和导入/导出；未知键/段保留并告警，注释不保留。
+- 配置文件由 Capslock2 自己按 UTF-8 解析（`IniRead` 会用 ANSI 解码 UTF-8 文件，并且会重排 section），行序决定 `[AI.Action.*]` 的基础菜单顺序（收藏置顶的动作先显示）；`ConfigStore` 单独维护 section 顺序，因为 AHK `Map` 的枚举顺序不是插入顺序。
+- `[Meta] Version=2`：`Version` 高于当前程序时只读并告警，避免旧程序覆盖新配置。**不做旧配置迁移**；低版本/无 `Version` 按当前 schema 读取，保存时写入当前版本。
+- `ConfigWatcher` 以 1s 轮询配置和 `lib/`，只发出回调；`SettingMonitor`/`ScriptMonitor` 可关闭。配置保存后由 App 防抖重载；脚本变化只提示重载脚本。
+- `platform/autostart.ahk` 独立维护 Startup 快捷方式；显式 `--config` 才会更新快捷方式指向。
 
-**告警（warning）双通道**：
+## 5. 键位与适配器
 
-1. **编译期**：入口用 `#Warn All, StdOut`（不用 MsgBox/OutputDebug）。已实测：警告输出格式为
-   `file (line) : ==> Warning: ...`，**退出码仍为 0**，所以 `tests/run-tests.ps1` 必须捕获 stdout，出现 `==> Warning:` 即判失败；加载错误用 `/ErrorStdOut`。
-2. **运行期**：`Reporter.Warn(msg, context)` 写事件日志（级别 WARN）、按消息去重 toast（默认 10s）、Diagnostics 分开显示最近 WARN/ERROR 及计数；配置/适配器加载告警聚合成一条摘要，不逐条弹。
-3. 日志沿用 `%LOCALAPPDATA%\Capslock2\error.log`，行格式 `timestamp [WARN|ERROR] context: message`，轮转覆盖两种级别。
+- `Keymap.Parse` 接受 `Name` / `Name(args)`，返回 `{Ok, Expr, Failure}`。
+- `AdapterRegistry` 保存 `{Name, Fn, MinArgs, MaxArgs, Help, Group}`；名字大小写不敏感；未知适配器/参数个数/重复键在加载或保存时被拒绝。
+- `KeymapService` 加载时解析每个 `[Keymap]`/`[Keymap_*]`，非法条目禁用并告警；合法条目变成 `Binding`，按应用层预合并并缓存。
+- 应用层按 exe 名匹配（小写、去尾部 `.exe`），section 名大小写不敏感；基础层 + 应用层在加载时合并。
+- `Send` 是唯一内置的 AHK 函数适配器；其他 AHK 函数必须由用户在 `lib/user.ahk` 注册。
+- `[Switch]` 只定义窗口匹配/启动；键位里的 `Window(name)` 才触发。
+- `[Managed.<name>]` 的 Kind 为 `process`/`task`/`service`；GUI 保存按 schema 写入。
 
-### 决策 5：配置模型（2026-12-09，已定）
+## 6. 输入
 
-结构：
+- `HookHost` 独占 InputHook：`vk/sc` 归一化、`+S` 抑制集、generation 守卫；不判断 Caps 状态。
+- `CapsController` 是状态机：`Idle`/`Held`/`Latched` + suspended；250ms 短按；`DoubleTapMs` 双击锁定；锁定时 Esc 优先解锁；Alt/Win 前缀；粘键恢复；全屏/桌面判断；滚轮分发。
+- `CapsController.StartSafety`/`StopSafety`：500ms 安全定时器，暂停时停止，恢复时重启。
+- `InputService` 是 HotkeyBinder 使用的门面，不碰托盘/通知。
+- 未绑定的键盘键被吞掉并提示一次；不向应用透传。
 
-```text
-core/paths.ahk          ConfigPaths.Resolve(args, initialWorkDir, localAppData)  纯函数
-core/schema.ahk         ConfigSchema：Sections → Keys → Field{Type,Default,Enum,Min,Max,Label}
-core/migrate.ahk        ConfigMigrator：v1 → v2
-services/config_store.ahk    ConfigStore：Load/Get/Set/Save/Reload/Replace + 动态段读取
-services/config_watcher.ahk  ConfigWatcher：轮询、回调、自保存抑制
-platform/autostart.ahk       AutostartService：Ensure/Matches/Rewrite
-```
+## 7. 服务
 
-- 默认值/类型集中在 `ConfigSchema`；`config.Get("Basic","DoubleTapMs")` 返回 `Integer`，**不再传 default**；未知键是编程错误，抛 `ConfigError`。
-- 动态段（`[Keymap]`、`[Keymap_<app>]`、`[Switch]`、`[Managed.*]`）不进字段表，由 `GetKeymap()`/`GetSwitchEntries()`/`GetManagedEntries()` 校验。
-- `[Meta] Version=2` 是唯一版本来源。v1 迁移：删除 `win_alt_*`、钳 `MsgLevel`/`DoubleTapMs`、补新键；迁移前写 `Settings.ini.bak`；`Version > 2` 只读加载 + 告警，拒绝写回。
-- 保存：规范化重写（固定段顺序）+ 原子替换（同目录 `.tmp` → `FileMove(...,1)`）；未知键/未知段保留并告警；注释/原顺序不保留；`.bak` 只在迁移/导入时生成。
-- 监控移到 `ConfigWatcher`（`TaskHost` 1s + 防抖回调）；自启移到 `AutostartService`；提权检查在 `App`。
-- 配置告警：`Load()` 返回 `{Ok, Warnings}`，App 逐条写日志 + 一条摘要 toast + Diagnostics 可查；设置 GUI 保存前用同一 schema 校验。
+- 预期失败用 `Result{Ok, Value, Failure}` 表达；编程错误继续抛异常。`App.ReportFailure` 按 failure code 映射 Info/Warn/Error。
+- `ManagedService`：只读探测、排队启停、`pending` 防重复、`onChanged` 通知；所有等待有界（进程 5s、服务 30s），不阻塞界面。
+- `TranslateService`：MyMemory 请求/响应解析 + 内存 LRU；上限 500 UTF-8 字节；不做自动重试。取词和浮窗在 adapter/UI。
+- `AiService`：OpenAI 兼容 `POST {BaseUrl}/chat/completions`；`Build(messages, action)` 接收完整消息序列（首轮 system=动作提示词、user=选中文本，追问追加 user/assistant），每条 user 消息受 `MaxInputChars` 限制；动作可用 `Model`/`MaxTokens`/`Temperature` 覆盖全局参数，空值回退全局，无效值忽略；`Prompt` 为空时按 id 取本地化默认；错误映射成 `auth`/`api_limit`/`too_long`/`provider`/`empty`/`parse`；内存 LRU 只覆盖首轮（键包含有效模型、输出上限、温度和解析后的提示词；追问、重新生成不读写）；不做流式。传输层会把超时、网络错误、HTTP 408/425/429/5xx 标为可重试，adapter 对每次用户请求自动重试一次（约 1 秒后）；第二次失败才进入错误视图，取消或切换动作会丢弃待执行重试且不会重读上下文。提示词历史存 `[AI] PromptHistory`（单行 JSON，最多 10 条），只记录临时提示词，追问不写入；“保存为动作”直接写存储并通知 App 同步配置 watcher；测试连接按表单值构建最小 chat 请求。会话状态（已确认消息、待发/待重试请求、来源窗口句柄、轮次）、异步轮询和弹窗视图在 adapter；`[AI] MaxTurns`（1–20，默认 5，含首轮）限制整段会话。动作按 `Favorite` 先排菜单，其余按文件顺序；`{{app}}`/`{{window}}`/`{{clipboard}}` 只在提示词出现时让 adapter 在动作开始时读取一次并单遍替换（按 `MaxInputChars` 截断，追问沿用），失败后发送新内容会丢弃失败轮次（首轮失败时替换原文）。
+- 通用小助手由 `AiAssistant` 适配器启动：不读取选区，用内置的通用系统提示词建立空对话并调用 `AiChatPopup.FocusComposer` 聚焦输入区；首条消息起复用同一请求、追问、停止、失败恢复和轮数上限，但不读写回答缓存。上下文可见性在 adapter 层：原文后插入 `context` 块显示本次带入的应用、窗口标题和剪贴板预览；含 `{{clipboard}}` 且剪贴板非空、未命中缓存时，发送前通过 `App.ConfirmAiContext` 弹出归属来源窗口的确认框并展示动作与这次带入的上下文，取消则不发送。
+- 自绘浮窗拖动：翻译结果、动作菜单、输入提示词和 AI 结果/小助手通过 `UiDragSet` 注册顶部标题区矩形；全局 `WM_LBUTTONDOWN` 监视器用 `UiDragMouseDown` 找到顶层窗口，命中后发送 `WM_NCLBUTTONDOWN/HTCAPTION` 启动系统拖动。结果窗在布局时用当前位置校正锚点，手动拖动后的高度变化不会把窗口拉回旧光标位置。
+- AI 结果窗防跳：窗口尺寸变化时用 `ai.popup.resize` 同时补间窗口、RichEdit、输入区和页脚，并逐帧重绘窗口及子控件，避免快速移动留下旧位置的控件残影；重新生成/重试、发送、停止、收起/展开原文、Esc 取消或聚焦输入区后，窗口从光标锚点切换为左上角固定锚点，后续高度变化不再挪动标题栏。未交互时仍围绕光标锚点做动画，拖动后继续以实际位置为锚点。
+- `PythonService`：`Python` 空则 not_configured；`PythonTimeout` 1–300s；临时文件 `finally` 清理；输出封顶。
+- `HttpClient` 用 WinHTTP，`BeginGet`/`BeginPost`/`Poll` 异步；POST 体按 UTF-8 字节发送，响应按 `ResponseBody` 原始字节解码（OpenAI 兼容服务的 `Content-Type` 没有 charset，`ResponseText` 会按 Latin-1 解出乱码）；代理模式只影响 Capslock2 自己的请求；安全通道握手失败（如 `0x80072F7D`）时自动改用 TLS 1.2 重试一次。
 
-### 决策 6：键位与适配器（2026-12-09，已定）
+## 8. UI 与语言
 
-- 文件：`core/keymap.ahk`（Parse/Format/Validate/NormalizeKey）、`core/registry.ahk`（AdapterRegistry/Descriptor）、`core/layers.ahk`（LayerResolver）、`services/keymap.ahk`（加载期解析/校验/缓存）、`app/adapters.ahk`（内置注册）、`lib/user.ahk`（用户扩展）。
-- 描述符：`{Name, Fn, MinArgs, MaxArgs, Help, Group}`；名字大小写不敏感，内部 lower-case，保留显示名。
-- 参数只校验个数 min/max；值语义由适配器自己负责。
-- **取消全局函数回退**：键位只能调用注册过的适配器；`Send` 作为唯一 AHK 内置显式注册，其余（`SendInput`/`Run`/`MsgBox` 等）要用户自己在 `user.ahk` 注册。
-- 解析在加载时完成：未知适配器/参数个数不符/语法错误 → 禁用该条 + 告警（带 section/key/原始串/位置），不阻塞启动；应用层非法条目不回退 base。
-- 设置 GUI 保存前全量校验，错误标红并阻止保存；`[Basic] ShortPress=` 走同一注册表和校验，非法值回落 `ToggleCapsLock`。
-- 分发：预解析成 `Binding{Raw, Section, Key, Adapter, Args}`，按键时 `tasks.After(0, ...)` 调用；错误带 key/section/raw 上下文。
-- 应用层按 exe 名匹配（小写、去尾部 `.exe`），section 名大小写不敏感；base + layer 在加载时预合并并缓存。
-- 未知适配器给 “did you mean” 建议（简单编辑距离）。
+- `Notifier` 实现 `Reporter`；Warn/Error 写日志、按消息去重、非模态 toast；诊断读取最近 WARN/ERROR。
+- `TrayUi` 通过命令 `Map` 调用 App；UI 不持有 `App`。
+- `SettingsModel` 负责读取/校验/应用；`SettingsGui` 只做视图；键位/窗口/托管对话框各自校验。
+- `SettingsGui` 保存 = 校验 → `ConfigStore.Replace` → Save → `App.ReloadConfig`；导入/导出保留 `.bak`。AI 页的测试连接用表单当前值异步请求（不保存、不要求先启用），清空缓存清内存 LRU，清空提示词历史直接写盘并同步当前窗口的外部修改基线；AI 页的“最多轮数”校验 1–20 并写入 `[AI] MaxTurns`。AI 动作编辑可设提示词、单动作的模型/最大输出/温度及置顶，校验范围并保存到 `[AI.Action.*]`。
+- `DiagnosticsUi` 接收 `Snapshot`；`ManagedPanelUi` 自带刷新定时器；`ResultPopup` 只负责翻译结果（DPI 感知、按需滚动条；关闭/取消时通知 adapter 取消在途请求）。AI 结果改用独立的 `AiChatPopup`：它在 RichEdit 控件里渲染整段对话，头部显示 `AI` 标记、动作名和“第 n/m 轮”，第二行工具栏为重新生成/重试、复制回答、复制全部，长原文可折叠；底部是内联聊天输入区（多行 Edit + 发送按钮），支持 Enter 发送、Shift+Enter 换行，超过两行显示滚动条；生成中/允许发送时按钮在“停止”/“发送”之间切换，失败后可直接发送新内容丢弃失败轮次或重试，达到轮数上限时输入区显示“已达上限”。弹窗只接收 adapter 传来的视图（会话 id、轮次、状态、块列表）和回调，本身不发起请求；结果窗显示期间用临时 `$^Enter` 聚焦输入区，输入框获得焦点时通过回调结束 Caps 层，并暂停全局 `$Esc`、改由 Edit 的消息处理，页脚提示随焦点和状态切换；关闭且此前处于激活状态时把焦点还给来源窗口。 视图的 `Assistant` 模式会隐藏空对话的轮次徽标，把全部用户消息渲染为右对齐的 `ask` 块（标签“你”），并用“输入消息…”占位；`context` 块作为弱化样式的上下文摘要渲染，不进入复制全部。
+- `AiChatPopup` 使用原生 `RICHEDIT50W`（Msftedit.dll），用 RTF 写入预换行的文本块以保留字体、颜色和段落对齐；64 位下 RichEdit 的 `EDITSTREAM` 结构按 4 字节布局（回调指针在 `A_PtrSize + 4`），回调逐段送出全局缓冲区并以 0 表示成功。窗口高度按与 RTF 一致的行距估算，超出时用 `EM_SETSCROLLPOS` 定位到最新回答/当前追问。
+- `ActionMenu` 是 Caps+S 的非激活窗口（`WS_EX_NOACTIVATE`，点了不抢焦点），置顶动作优先显示并带 `★`，其余按文件顺序；顶部是 `AI` 标记、“动作”标题和关闭按钮，最多显示 9 行动作，超出时滚轮滚动并显示细位置条，底部固定“输入提示词…”行与键盘提示；方向键/Home/End/PageUp/PageDown/Enter 通过临时热键操作，鼠标一移动就切回鼠标悬停；关闭由 Esc、点击窗口外或 30s 超时触发。`PromptDialog` 是唯一会抢焦点的独立输入窗，现在用于菜单的“输入提示词…”行和自定义提示词；顶部显示标题与“将作为系统提示词发送给模型”的说明，选择在它打开前就已读出；Enter 经 Edit 自身的 `WM_KEYDOWN` 处理，避免干扰输入法；支持 `Ctrl+↑/↓` 翻阅 `[AI] PromptHistory`，并有“保存为动作”小窗。追问不再打开它，而是在结果窗底部内联输入。
+- 浮层共用 `UiTheme`（颜色/圆角/面板宽度/动画时长）、`UiPlacement`（光标与显示器、屏幕中上/上下翻转定位、对话框相对 owner 居中）、`UiText`（用控件实际字体的 GDI 文本测量）与 `UiMotion`（淡入、缓动 tween；通过 `TaskHost` 计时，并遵守系统“显示动画”设置）。`Notifier` 的 toast 最多 3 条，按光标所在显示器从右下角堆叠，滑入/滑出；悬停暂停该条倒计时、点击提前关闭；`ResultPopup` 与 `AiChatPopup` 宽度固定、高度围绕稳定锚点做动画；`PromptDialog` 也淡入；`SettingsGui` 的子对话框都带 owner 并居中，按 Esc 关闭、单行输入框中按 Enter 确认；设置窗首次按光标所在显示器居中，本次运行内记住上次位置，重载时在原位置用新配置重建窗口而不闪。
+- 深色界面由 `UiDark` 和 `UiDialog` 负责：`App.Start` 初始化 uxtheme 的 `SetPreferredAppMode`/`FlushMenuThemes`，`UiDark.Apply`/`AfterShow` 再为每个窗口设置 DWM 深色标题栏、`SetWindowTheme` 控件主题、`ListView` 颜色消息和深色编辑框背景；这些非公开接口不可用时只保留深色背景的降级。Windows 11 23H2 的深色 `ListView` 表头只改背景不改字色，因此 `UiDark` 会子类化 ListView，在表头 `NM_CUSTOMDRAW` 的 item prepaint 阶段设置浅色文字。`UiDialog.Confirm`/`Input` 用 owner、禁用 owner 和 `WinWaitClose` 实现带返回值的模态确认/输入，替代设置流程与首次运行中的系统 `MsgBox`/`InputBox`。因 Windows 11 23H2 会为 `DarkMode_Explorer` 复选框画黑字，基础页复选框保留默认深色样式；需要显式深色框的 AI 启用项、AI 动作对话框和代理编辑窗复选框，使用窄深色框加独立可点击文字，避免标签遮挡或黑字。
+- 取窗口使用点击穿透的全屏遮罩、第二行显示目标窗口标题/进程名的提示窗，以及四条临时边框窗（优先用 `dwmapi\DwmGetWindowAttribute` 的真实外框）高亮将要选中的窗口；选择由临时鼠标热键（`HotkeyBinder.TempBind`）捕获，不隐藏设置窗。托管面板刷新只增删尾部行，诊断刷新通过 Edit 消息保留首个可见行。
+- 启动时关闭了 AHK 默认的窗口/控件延迟（`SetWinDelay(-1)`、`SetControlDelay(-1)`），避免结果窗更新与对话框切换时自带 100ms/20ms 的停顿。
+- `[Basic] Language=auto|zh|en`；中文是翻译 key，`Strings.T("...")` 返回英文映射或原文；INI 键名、适配器名、RegEx、路径和原始 Win32/COM 错误不翻译。适配器 help 在启动时注册，语言切换需重载脚本。
 
-### 决策 7：输入管线（2026-12-09，已定）
+## 9. 并发、错误与告警
 
-- 拆分：`platform/hook.ahk`（HookHost）、`services/caps.ahk`（CapsController）、`services/input.ahk`（InputService 门面 + safety）、`app/hotkeys.ahk`（HotkeyBinder）。
-- 状态：`Idle` / `Held` / `Latched` + 正交 `suspended` 标志；事件表见讨论稿；`IsCapturing` 是纯 getter，粘键恢复只由 safety 任务和 hook 回调触发。
-- 依赖注入：`clock`、`hook`、`keymap`、`window`、`tasks`、`reporter`、`settings`，状态机可用 fake 单测。
-- HookHost：`Start(suppressKeys)` / `Stop()` / `StopAsync(tasks)` / `IsCapsPhysicallyDown()`；只做 InputHook 生命周期、`vk/sc` 归一化、键名转换，不判断 Caps/键位。捕获期间吞掉所有非修饰键，保留 Caps/修饰键/鼠标/滚轮；由 CapsController 决定执行 action 或提示未绑定，不做无绑定透传。
-- 抑制集按层缓存，每次 capture 新建 InputHook（不长期复用 + `KeyOpt` 增删）；`TaskHost` 增加 `Once(fn, delay := 0)` 供按键分发，避免同名覆盖。
-- 修饰键（Alt/Win）跟踪放 `CapsController`；Win 键 `HotIf` 占位与 `{vk07}` 先做 2.0.33 最小验证，能删就删，删不掉保留并注释原因。
-- 短按阈值 250ms；`DoubleTapMs` 100–1000；`ShortPress` 加载期解析成 `Binding`；Latched 下 Esc 优先解锁。
-- `InputService` 不碰托盘/通知，只调 `Reporter`；全屏、暂停、滚轮语义保持现状。
-- 测试：FakeClock/FakeHook/FakeKeymap/FakeWindow/FakeTasks/FakeReporter 覆盖短按、长按、双击、锁定、Esc、粘键、Win 预按下、Alt/Win 前缀、全屏、暂停；真键盘清单保留。
+- `TaskHost` 是唯一 `SetTimer` 入口；`HotkeyBinder` 是唯一 `Hotkey`/`HotIf` 入口。
+- 耗时/可重入工作走 `tasks.After(0, ...)` 或后台轮询；不在钩子回调里 `Sleep`。
+- 全局 `OnError` → `Reporter.Error`；永不弹模态错误框。
+- `#Warn All, StdOut`；runner 发现 `==> Warning:` 即失败。
 
-### 决策 8：服务层（2026-12-09，已定）
+## 10. 测试与发布
 
-- 文件：`platform/http.ahk`（HttpClient）、`platform/system.ahk`（ClipboardService/ProcessService/ProxyRegistry）、`services/managed.ahk`、`services/translate.ahk`、`services/python.ahk`；UI 弹窗留在 `ui/`。
-- 统一失败模型：`Result{Ok, Value, Failure}` / `Failure{Code, Message, Context, Retryable}`；预期失败返回 `Result.Fail`，编程错误继续抛。
-- 服务层不弹 toast、不碰 UI；`reporter` 只用于写日志（Debug/Warn），用户可见提示由 App/适配器按失败码映射。
-- 级别映射：`no_selection`/`cancelled` → Info；`not_configured`/`not_found`/`access_denied`/`timeout`/`disabled`/`network`/`http_status`/`api_limit`/`empty`/`bad_config` → Warn；`parse`/`failed`/`unknown` → Error。
-- Managed：`Reload/Refresh/Snapshot/GetStatus/Start/Stop/Toggle/onChanged`；排队执行、`pending` 防重复、`onChanged` 替代直接调 tray/panel；面板自己用 `TaskHost("managed.panel")` 刷新；不做自动拉起。
-- Managed 失败映射：Win32 `5`→access_denied、`1060`→not_found、`1072`→disabled、`1053`→timeout；Task COM `0x80070002`→not_found、`0x80070005`→access_denied；UAC 取消 1223→cancelled；缺字段→bad_config。
-- Managed 动作全部有界，采用**有界轮询**：`Run('*RunAs sc.exe ...')` + 每 150ms 探测 + 进程/任务 5s、服务 30s 截止 + 超时 `taskkill`；进程停止用 `WaitForExit(name, timeout)`。AHK 的 `Sleep` 会让热键/定时器插队，所以界面保持响应、面板能看到 `StartPending → Running`；等待期间同一条目保持 `pending`，再点 Start/Stop 返回 `busy`（设计如此，`Reload` 会保留这个锁）。不使用 `RunWait`（它会阻塞到目标退出）。
-- Translate：`Translate(text) -> Result`；`responseStatus`/配额/空译文分类；不做自动重试；`TranslatePopup` 独立；`TranslateSelected` 适配器负责取词、trim、调用、弹窗。
-- Python：`Run(code) -> Result`；`Python` 空→not_configured；`PythonTimeout` 进 schema（1–300，默认 10）；临时文件 `finally` 清理；超时 `taskkill /T /F`；输出封顶 64KB。
-- HttpClient：`Get(...) -> Result`，映射 DNS/超时/连接/TLS/非 2xx；`ProxyMode` 支持 `""`/`system`/`force`。
-- ProcessService：`Run/RunElevated/WaitForExit/KillTree/Exists/RunBounded`；禁止 `RunWait`（阻塞到目标退出）；有界等待统一走 `WaitForExit`/`RunBounded` 里的 `Sleep` 轮询（可被热键/定时器插队）。
-- `UriEncode`/`PunctTrim`/`Truncate` 收进 `core/text.ahk`；删除无调用的 `OnMouseToolTip`/`RefreshProxy`。
+- `tests/run-tests.ps1`：`/validate` + 34 个单元/集成测试 + 4 个结构闸门 = 39 项。
+- 单测在 `tests/unit/`，用 `tests/lib/harness.ahk` + `assert.ahk`；假 clock/hook/keymap/window/tasks/process/HTTP。
+- 结构闸门：`TaskHost` 是唯一 `SetTimer`、`HotkeyBinder` 是唯一 `Hotkey`/`HotIf`、禁止 `RunWait`、裸 `DllCall` 必须能由 kernel32/user32/gdi32/comctl32 解析。
+- UI/AI 回归：`adapters-test` 覆盖瞬时错误自动重试一次、重试耗尽后的错误视图、取消与上下文确认不重复、翻译窗 Esc/关闭取消；`platform-test` 覆盖可重试失败标记；`ui-smoke-test` 用隐藏窗口检查 AI 结果窗的锚点/高度动画和逐帧重绘调用（像素级残影仍在手工冒烟确认）。
+- `tools/build-release.ps1` 生成 release zip；不自动 tag/push。发布快照是 `main` 上新增的一个 release commit（tree 来自 `dev`），保留之前的 release 历史；细节见 `AGENTS.md`。
 
-### 决策 9：UI 层（2026-12-09，已定）
+## 11. 手工冒烟
 
-- 文件：`ui/notify.ahk`、`ui/tray.ahk`、`ui/settings_model.ahk`、`ui/settings_gui.ahk`、`ui/diagnostics.ahk`、`ui/about.ahk`、`ui/managed_panel.ahk`、`ui/translate_popup.ahk`。
-- UI 只依赖注入的 model/commands 和只读快照；不 include App/服务的内部实现，不直接读写配置/注册表/进程。
-- 命令表：`Map("settings", ...)`、`"diagnostics"`、`"managedPanel"`、`"managedStartAll"`、`"managedStopAll"`、`"configFolder"`、`"scriptFolder"`、`"errorLog"`、`"toggleFullScreen"`、`"toggleStartup"`、`"setMsgLevel"`、`"about"`、`"reload"`、`"reloadScript"`、`"relaunchAdmin"`、`"toggleSuspend"`、`"exit"`；Tray/Settings/Diagnostics 都通过命令表回调 App。
-- Notifier：实现 `Reporter`；级别 Debug/Normal/WarnOnly/Disable；toast 队列（最多 3 条堆叠）；自动消失走 `TaskHost`；Error/Warn 都写日志；永不模态。
-- TrayUi：一级菜单为 Settings / Managed / Suspend / Reload Script / Diagnostics / More / Exit；`Managed` 与 Suspend 标签用 `Menu.Rename` 动态更新；tooltip 显示状态/配置路径/层/Hook/Managed 运行数；图标 normal/suspend。
-- SettingsModel：读 `ConfigStore` + schema + registry；维护 pending/dirty；保存 = 校验 → `ConfigStore.Replace` → `App.ReloadConfig`；导入/导出负责复制 + `.bak`。
-- SettingsUi：纯视图；四标签；keymap 层下拉；窗口选择器；校验错误就地显示。
-- DiagnosticsUi：接收 `Snapshot` 值对象（配置/钩子/层/Managed/最近 WARN/ERROR/计数），只读 + Copy + Refresh；不直接调服务。
-- ManagedPanelUi：`Snapshot` + 命令；自己的 `TaskHost("managed.panel")` 定时器，关闭即取消。
-- TranslatePopup：只接收结果文本；Esc 动态 `Hotkey`；滚动/复制/关闭；不包含翻译逻辑。
-- 主题常量留在各 UI 文件（不引入主题框架）；UI 文案保持英文。
+真实键盘行为无法由合成输入覆盖，发布前至少检查：
 
-### 决策 10：测试与迁移（2026-12-09，已定）
-
-- `tests/lib/assert.ahk`：`Assert.True/Equal/Contains` + `Done()`；失败 `ExitApp(1)`。
-- `tests/unit` 只 include core 纯模块；`tests/integration` 用 fake platform（hook/process/http/config），跑真实 service。
-- 每个探针 `#Warn All, StdOut`；runner 捕获 stdout，出现 `==> Warning:` 判失败；加载错误用 `/ErrorStdOut`；单探针超时 40s。
-- 保留真键盘 manual checklist（合成输入被 InputHook 忽略，无法自动化）。
-- CI 在仓库推送后启用：windows-latest + AHK 2.0.33 zip（SHA256 校验）+ `/validate` + unit/integration；GUI/manual 不进 CI。
-- 迁移：冻结功能；分支 `refactor/v4`；本地 annotated tag `v3.1.0-pre-refactor`（不推送）。
-- 提交顺序：脚手架/core → adapters/keymap → config → platform → input → services → UI → App/入口切换/删除旧文件 → tests/docs/release。
-- 每步 `/validate` + 相关测试；切换前旧入口不动；切换后全量测试 + 真键盘。
-- 配置迁移用真实 LAPTOP/DESKTOP 副本验证并写 `.bak`；回滚靠 tag + `git reset`。
-- 本轮不推送、不打 release；只准备发布材料。
-
-## 9. 决策自检（2026-12-09）
-
-**编号对照**：议程 1–9 对应决策 1、2、4、5、6、7、8、9、10；决策 3（运行时/JSON）是议程前置项。
-
-**发现并修正**：
-
-1. 决策 1 的质量门槛写的是 `OutputDebug`，与决策 4 的 `StdOut` 冲突——已改为 `#Warn All, StdOut`。
-2. 决策 7 提过 `core/url.ahk` + `core/text.ahk`，两个文件各只有一两个函数，收益低——合并为 `core/text.ahk`（UriEncode/PunctTrim/Truncate），少一个文件。
-3. 决策 4 的 `TaskHost` 只有 `Every/After/Cancel/CancelAll`，但按键分发需要并发一次性任务——补 `Once(fn, delay := 0)`，避免同名覆盖丢按键。
-4. 决策 2 的文件树没有 `services/caps.ahk`，决策 7 新增了它——属于按测试性拆分的合理补充，已记录。
-5. 决策 1 写“`Engine.Instance` 只允许入口/App”，目标实际是**完全删除**——最终门槛改为“任何地方都不出现 `Engine.Instance`”，热键闭包直接捕获服务。
-6. 决策 8 的 `platform/system.ahk` 保留剪贴板/进程/代理三个小类，不再拆三个文件——三个类都短，拆开只增加 include 噪音。
-7. UI 命令表在决策 4 已定，决策 9 保持同一形状；`SettingsModel` 不直接改写 INI，避免绕过校验。
-8. `Send` 是唯一注册的 AHK 内置适配器；`TranslateSelected` 等业务适配器仍保留，否则现有配置全部失效。
-9. 配置版本最终定为 `[Meta] Version=2`；迁移是数据迁移，不是代码兼容分支。
-10. 告警策略统一为“编译期 StdOut 零告警 + 运行期 WARN 日志/去重 toast/诊断可见”，服务失败不再直接弹窗。
-
-**明确不做（简单有效）**：
-
-- 不引入 DI 容器、事件总线、接口层、类型化属性、Struct、2.1 模块。
-- 不改配置格式（仍是 INI），不做 JSON/TOML。
-- 不做插件系统（只有 `user.ahk` 注册表）、不做安装器、不做自动拉起。
-- 不做 UI 主题框架、不做 GUI 自动化测试、不做 i18n。
-- 不为“以后可能用到”预留抽象；每个新文件必须有当前调用方。
-
-**待实测验证**（不阻塞计划，但实现时必须先做）：
-
-- 2.0.33 下 Caps 前缀、key-up、Alt/Win 的真键盘行为。
-- `{vk07}` 与 Win 键 `HotIf` 占位是否还需要。
-- 动态 `Hotkey()`/`HotIf()` 在 2.0.33 下的注册/注销行为。
-- 配置迁移对 LAPTOP/DESKTOP 两份真实配置的结果。
-- 冷启动/热重载预算（500ms/200ms）实测。
-
-
-
-
-
-
-
-
-
-## 10. 实现状态（2026-12-11）
-
-决策 1–10 已落地，旧入口/旧模块已删除。
-
-- 入口：`capslock2.ahk` 只保留运行时指令、键盘钩子、`#Include lib\bootstrap.ahk`、`App().Start()`。
-- 代码树：`lib/core`、`lib/platform`、`lib/services`、`lib/ui`、`lib/app`、`lib/vendor`，`bootstrap.ahk` 是唯一 include 顺序来源。
-- 键位：加载期解析 + 适配器注册表；未知/参数不符的条目被禁用并告警；`lib/user.ahk` 是唯一扩展点。
-- 输入：HookHost / CapsController / InputService / HotkeyBinder；Caps 状态机有 fake 单测。
-- 服务：Managed/Translate/Python 使用 `Result`/`Failure`；Managed 有 `onChanged` 和失败码映射。
-- UI：Notifier（含 WARN 日志/去重）、TrayUi、SettingsModel/SettingsUi、KeymapDialog、DiagnosticsUi、ManagedPanelUi、TranslatePopup。
-- 配置：`[Meta] Version=2` 迁移、schema 校验、原子保存；两份真实配置迁移 0 警告。
-- 测试：`/validate` + 32 个单元/集成测试 + 5 个结构闸门，38 项全过；runner 捕获 `==> Warning:`，任何警告判失败。
-- CI：`.github/workflows/tests.yml` 就绪（推送后启用）。
-- 已验证：2.0.33 上 `/validate`、38 项检查、带临时配置的启动 smoke、Settings/Diagnostics/Managed/Popup 打开并退出；App 热重载与脚本监控有独立集成测试。
-- 性能（2026-12-09）：`App.Start` 31ms（进程内，includes 已加载），`ReloadConfig` 100 次平均 1.1ms、最坏 16ms。
-- 真键盘：2026-12-10 用户手动复核通过（未绑定键拦截、锁定态 Esc 只解锁、启动通知和浮窗定位修正后）；自动化子集 32/32 通过；发布冻结，等待明确的发布指令。
-- P0 可恢复性修复（2026-12-09）：`Caps+Esc` 暂停后再次按 `Caps+Esc` 或点托盘 Suspend/Resume 恢复；暂停期间普通 Caps 保持原生行为（只切换 CapsLock，不恢复层）；`HookHost` 用 `InProgress` 做健康检查并带 generation 守卫；设置界面改用 `DropDownList.Text`；配置读取失败/空文件只读；`[switch]`/`[meta]` 大小写归一；Admin 提权取消继续非 Admin；`SameProcessSwitch` 真循环。
-- B 批次（2026-12-10）：翻译改为 WinHttp 异步 + `TaskHost` 轮询（不再阻塞钩子，500 UTF-8 字节上限、12s 截止、取消旧请求）；剪贴板取词 `try/finally` + 控制台外 `Ctrl+C` 回退；Python 用 `call` 包装并读退出码，非 0 报 `failed`；`Keymap.SendKeyName` 扩到 NumPad/媒体/F13–F24，不可抑制键在加载期给出 advisory；新增 `--safe-mode` 与 `[Basic] PanicHotkey`；`QWindow` 明确本次运行有效；双击锁定不再重放自定义短按；诊断补 uptime/上次重载/配置告警/用户适配器/自启/前台提权/键位告警/安全模式。发布仍冻结。
-- C 批次（2026-12-10）：设置窗口 X 销毁 + 未保存确认 + 单例 + 外部改动提示 + Reload 重开；Export 导出当前待保存值，Import 先 probe 并展示 warning 再覆盖；新增 Managed 标签页（进程/任务/服务、Start/Stop、Open UI、校验）；首次运行上手提示 + 自启询问 + PowerToys/CapsLockX/Scancode Map 冲突检测；状态栏改为可复制的多行字段；Pick Window 支持 Esc/右键/15s 取消；托盘与 Managed 面板的启停走 App 命令并统一上报失败。发布仍冻结。
-- D-1 中文 UI（2026-12-10）：托盘菜单/tooltip、设置窗口（5 标签）、键位/窗口/托管对话框、诊断、关于、托管面板、翻译弹窗、首次运行提示和常用通知改为中文；INI 键名、适配器名和底层 Win32/COM 错误详情保持原文。发布仍冻结。
-- D1 发布材料（2026-12-10）：`assets/screenshots/` 中文界面截图、根目录 `FAQ.md`、README/README-EN 首屏“30 秒上手”与 FAQ 链接；release zip 包含两者。取词调研（本地）：UIA TextPattern 不适合作为主路径，标准 Win32 Edit 可用 `EM_GETSEL` + `WM_GETTEXT` 跨进程取词，建议配合剪贴板兜底。发布仍冻结。
-- 取词快速路径（2026-12-10）：`ClipboardService.GetSelectedText` 先读前台标准 `Edit` 的选区（`EM_GETSEL` + `WM_GETTEXT`，100ms 超时），不改写剪贴板；密码框直接拒绝；其他控件回退剪贴板。新增 `tests/unit/clipboard-test.ahk`。
-
-- 可靠性修补（2026-12-10 晚）：`WindowService.IsProcessElevated` 的 `GetTokenInformation` 补上 `advapi32\` 前缀（裸名在部分 Windows 构建上抛“nonexistent function”，会让诊断“前台提权”整行失败）；`Snapshot` 对代理/前台/自启三个外部探针逐项容错，`DiagnosticsUi._Format` 在快照整体失败时仍输出错误面板；`run-tests.ps1` 新增结构闸门，裸 `DllCall` 名字必须能由 kernel32/user32/gdi32/comctl32 解析。
-- 质量批次（2026-12-10 晚）：`ConfigWatcher` 的两个定时器改为各查一半（原先两个都调 `Poll()`，每秒重复读配置并把 `lib/` 扫两遍）；安全定时器从 `InputService` 构造器移到 `CapsController`（暂停停止、恢复重启）；双击锁定对 `ToggleCapsLock` 的判定改用注册适配器的 `Name` 而不是匹配原始文本；新增 Managed 面板/Tray 的 UI 冒烟测试（`tests/unit/ui-smoke-test.ahk`），37 项全过。
-- 翻译缓存（2026-12-10）：`TranslateService` 增加纯内存 LRU（键 = provider + 语言对 + 原文，只缓存成功结果，命中后移到队尾）；adapter 命中时直接出浮窗、不发请求；`[Trans] CacheSize` 默认 50，0 关闭，缓存不落盘。
-- 英文 UI（2026-12-10）：`[Basic] Language=auto|zh|en`（`auto` 跟随 `A_Language`）；字符串以中文原文为 key（`Strings.T("设置...")`），按模块拆成 `strings.ahk` + `strings_settings/panels/app/services.ahk`，缺映射回退中文；托盘菜单项直接绑定命令，语言切换只需重建菜单。已覆盖托盘、设置五个标签与对话框、诊断、关于、托管面板、翻译浮窗、App 通知、服务层告警和错误；INI 键名、适配器名和原始 Win32/COM 错误保持原文。测试校验每条 `T()` 字面量都有英文、无空值、跨模块同 key 译文一致。
-- 发布准备（2026-12-11）：从 `dev` 重建 `dist/Capslock2-v3.1.0.zip`（58 个文件，含 5 个 `strings*.ahk`，内容与树一致；哈希与快照状态见 `docs/release-process.md`），`build-release.ps1` 把字符串表加入必含清单；`main` 快照刷新为 `dev` 树、本地 tag `v3.1.0` 重指；CHANGELOG 补齐双语 UI、翻译缓存和质量批次条目。新增静态审计：`lib/` 内除 `strings*.ahk` 外没有绕开 `T()` 的中文字面量。发布仍冻结，未 push/tag/release。`[Basic] Language`、`[Basic] PanicHotkey`、`[Trans] CacheSize` 均已进入设置界面（2026-12-11）。
-- 审计修复（2026-12-11，提交 `1120105`/`f3b3a46`/`c6b58bc`/`c15bfc6`）：设置保存改用下拉下标（语言切换不再改写 Proxy/MsgLevel）；导入遵守只读规则并在备份失败时中止；迁移备份失败不再覆盖原文件；Managed 重载保留在飞锁并把结果写回新条目，`sc.exe` 退出码经提权 `cmd` 包装映射为 access_denied/not_found/disabled；键名在配置侧同样归一化；剪贴板还原容错；热键注册错误文案入字符串表；`PanicHotkey` 随重载配置生效；外部改动改为内容快照比较；`Language`/`CacheSize` 进入设置界面。
-- 契约修订（2026-12-11）：决策 8 的 Managed/Python 等待方式改写成明确的“有界轮询”——AHK `Sleep` 可被热键/定时器插队，等待期间同一条目保持 `pending` 并返回 `busy`；删除“服务层禁止 Sleep 轮询”与实现不符的表述（`RunWait` 仍禁止）。U-01 的“提权冻结”经实测推翻：`Run("*RunAs")` 的 UAC 等待期间定时器照常触发，只有不泵消息的 `DllCall` 阻塞才会停事件循环。
-
-较大的文件：`settings_gui.ahk` 约 860 行、`config_store.ahk` 约 520 行、`app.ahk` 约 510 行、`managed.ahk` 约 430 行、`tray.ahk` 约 290 行；超过 300 行软门槛，键位对话框已拆出，暂不再拆。
+- 首次运行提示、auto-start 询问和冲突检测。
+- Caps 按下/松开、短按、双击锁定；锁定态 Esc 只解锁。
+- Alt/Win 前缀，Caps+Esc 暂停/恢复。
+- 未绑定键被吞掉且提示一次。
+- 设置窗口及其子对话框、键位窗、诊断、托管面板和关于窗口的深色外观；设置窗打开/保存/原地重载、子对话框 Esc/Enter/初始焦点、取窗口高亮与点选、诊断滚动保持、托管面板刷新、翻译浮窗。
+- 通知：多条堆叠、悬停暂停、点击关闭、超长文本截断；提示词窗淡入后输入法仍正常。
+- 连续打开 Caps+S 动作菜单两次：顶部的 `AI` 标记/“动作”标题、底部提示与“输入提示词…”行位置正确，方向键/Home/End/PageUp/PageDown/Enter/滚轮/Esc 仍有效；连续使用两次取窗口：左键选择与 Esc/右键取消仍有效。
+- AI 输入窗：标题/说明与“发送”按钮正常，`Ctrl+↑/↓` 翻阅最近 10 条历史；清空历史后不再出现；“保存为动作”校验标签/保留 ID/重复 ID 后，动作立即出现在菜单里且当前提示词不自动发送；结果窗“重新生成”绕过缓存且不写缓存。
+- AI 结果窗：头部动作名、轮次徽标、重试/重新生成/复制回答/复制全部、折叠原文与页脚提示均可见；长原文默认折叠且复制全部仍包含完整原文；底部内联输入区可用鼠标聚焦输入，`Ctrl+Enter` 可在未聚焦时聚焦输入区，Enter 发送、Shift+Enter 换行；输入框聚焦时 Caps 层释放，Esc 关闭/取消；生成中按钮变为“停止”，可点击或按 Esc 取消，失败后可直接输入新内容发送并丢弃失败轮次（首轮失败时替换原文），重试仍原样重发；输入超过两行显示滚动条，达到上限后输入区显示“已达上限”；关闭结果窗后再次使用从新会话开始，关闭时焦点回到来源窗口。
+- AI 小助手与上下文：`Caps+B` 打开空对话并自动聚焦输入区；不读取选区；首条消息后多轮、停止、重试和轮数上限正常；关闭后重开是空对话。动作使用 `{{app}}`/`{{window}}`/`{{clipboard}}` 时结果窗出现上下文摘要；使用非空 `{{clipboard}}` 且未命中缓存时先弹出确认，取消不发送，确认后请求继续；确认框归属来源窗口。
+- 浮窗拖动：翻译结果、AI 结果/小助手、输入提示词、动作菜单都能按住顶部标题区拖动；拖到别处后请求返回、窗口高度变化时不会跳回原位置；标题里的按钮、文本选择区和动作行点击不受影响。
+- 结果窗防跳：AI 结果窗点击重新生成/重试、发送或收起原文后标题位置不跳，等待回答及回答到达时窗口、正文和底部输入区平滑变化，动画结束后底部无旧控件残影；翻译结果窗高度变化仍平滑；动作菜单、输入提示词窗为固定尺寸。
+- AI 自动重试：断网、HTTP 503/429 或超时后结果窗保持“正在生成…”并在约 1 秒后自动重试一次；第二次失败才出现错误与“重试”，等待重试期间 Esc/停止仍可取消；使用 `{{clipboard}}` 时重试不再弹出确认、不再重读剪贴板。
+- 设置 → AI：“测试连接”用表单当前值（未保存也可）得到成功或失败反馈；“清空缓存”清内存 LRU；“清空提示词历史”后直接保存设置不再被误判为外部修改；“最多轮数”超出 1–20 时保存被拦截；动作的模型/最大输出/温度校验和置顶排序正常。
+- AI：设置 → AI 启用并保存、`Caps+S` 菜单（点击/`Esc`/点窗口外）、动作增删与排序、`Caps+S` 后取词、上下文占位符、长回答滚动、`Esc` 取消在途请求、401/额度不足的错误文案、缓存命中、关掉 AI 后的提示、`Caps+B` 小助手、上下文摘要与剪贴板确认。
+- `Caps+Alt+S` Python 冒烟；`Caps+T` 取词/翻译（含密码框拒绝和翻译中 Esc/关闭取消请求）。

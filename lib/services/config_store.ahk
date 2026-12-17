@@ -1,18 +1,24 @@
 class ConfigError extends Error {
 }
 
-; Owns the INI file: load, migrate, validate, atomic save, dynamic sections.
+; Owns the INI file: load, validate, atomic save, dynamic sections.
 ; It never touches the UI; warnings are returned to the App.
 class ConfigStore {
+    ; Kept in step with the [AI.Action.*] sections seeded for a new config.
+    ; Order here is the default menu order for non-pinned actions.
+    static SeededAiActions := ["Translate", "TranslateEn", "Explain", "Summarize", "Polish", "Reply", "Review"]
+
     _path := ""
     _explicit := false
     _reporter := ""
     _raw := Map()
+    ; Map enumeration is hash order, not insertion order, so keep the section
+    ; order separately. The default AI menu order and a stable save both depend on it.
+    _sectionOrder := []
     _typed := Map()
     _warnings := []
     _refuseWrite := false
     _readFailed := false
-    _lastMtime := ""
 
     __New(paths, reporter) {
         this._path := paths.Path
@@ -29,7 +35,9 @@ class ConfigStore {
         this._refuseWrite := false
         this._readFailed := false
         if not FileExist(this._path) {
-            this._raw := this._Defaults()
+            defaults := this._Defaults()
+            this._raw := defaults.Data
+            this._sectionOrder := defaults.Order
             this._ApplyRaw()
             saved := this.Save()
             if not saved.Ok
@@ -45,7 +53,9 @@ class ConfigStore {
         catch
             size := -1
         if (size = 0) {
-            this._raw := this._Defaults()
+            defaults := this._Defaults()
+            this._raw := defaults.Data
+            this._sectionOrder := defaults.Order
             this._ApplyRaw()
             saved := this.Save()
             if not saved.Ok
@@ -63,6 +73,7 @@ class ConfigStore {
             return {Ok: false, Created: false, Warnings: this._warnings, Refused: true, ReadFailed: true}
         }
         this._raw := read.Data
+        this._sectionOrder := read.Order
         if (this._raw.Count = 0) {
             this._ApplyRaw()
             this._refuseWrite := true
@@ -71,31 +82,11 @@ class ConfigStore {
             return {Ok: false, Created: false, Warnings: this._warnings, Refused: true, ReadFailed: true}
         }
 
-        migrated := ConfigMigrator.Migrate(this._raw)
-        for message in migrated.Warnings
-            this._Warn("migration", "", "", message)
-        this._raw := migrated.Data
-        if migrated.Refuse {
+        this._ApplyRaw()
+        if this._MetaVersion() > ConfigSchema.Version {
             this._refuseWrite := true
             this._Warn("version", "Meta", "Version", Strings.T("配置版本高于当前程序；保存已禁用"))
         }
-        this._ApplyRaw()
-
-        if migrated.Changed {
-            backup := this.Backup()
-            if not backup.Ok {
-                ; Without a backup the migration would destroy the only copy of
-                ; the user's settings; refuse to write and stay read-only.
-                this._refuseWrite := true
-                this._Warn("backup_failed", "", "", Strings.T("无法备份配置，迁移已放弃并禁用保存：") . backup.Failure.Message)
-            } else {
-                saved := this.Save()
-                if not saved.Ok
-                    this._Warn("write", "", "", Strings.T("无法写入迁移后的配置：") . saved.Failure.Message)
-            }
-        }
-
-        try this._lastMtime := FileGetTime(this._path)
         return {Ok: true, Created: false, Warnings: this._warnings, Refused: this._refuseWrite, ReadFailed: false}
     }
 
@@ -143,18 +134,12 @@ class ConfigStore {
         return default
     }
 
-    HasSection(section) => this._raw.Has(this._CanonicalSection(section))
     SectionNames() => this._SectionNames()
     Path() => this._path
     Explicit() => this._explicit
     Warnings() => this._warnings
     RefuseWrite() => this._refuseWrite
     ReadFailed() => this._readFailed
-    LastMtime() => this._lastMtime
-
-    Touch() {
-        try this._lastMtime := FileGetTime(this._path)
-    }
 
     ; === Dynamic sections ===
     GetKeymapSections() {
@@ -166,34 +151,9 @@ class ConfigStore {
         return out
     }
 
-    GetKeymapLayers() {
-        out := []
-        for section, _ in this._raw
-            if RegExMatch(section, "i)^Keymap_")
-                out.Push(StrLower(SubStr(section, 8)))
-        return out
-    }
-
     GetSection(section) {
         section := this._CanonicalSection(section)
         return this._raw.Has(section) ? this._Clone(this._raw[section]) : Map()
-    }
-
-    SetRaw(section, key, value) {
-        section := this._CanonicalSection(section)
-        if not this._raw.Has(section)
-            this._raw[section] := Map()
-        this._raw[section][key] := value
-    }
-
-    DeleteSection(section) {
-        section := this._CanonicalSection(section)
-        if this._raw.Has(section)
-            this._raw.Delete(section)
-    }
-
-    GetSwitchEntries() {
-        return this._raw.Has("Switch") ? this._Clone(this._raw["Switch"]) : Map()
     }
 
     GetManagedEntries() {
@@ -222,8 +182,47 @@ class ConfigStore {
         return entries
     }
 
+    ; Ordered by section order in the file; the Caps+S menu shows pinned
+    ; actions first and the rest in this order, so the file stays the single
+    ; source of truth for the menu layout.
+    GetAiActions() {
+        entries := []
+        seen := Map()
+        for section in this._OrderedSections() {
+            if not RegExMatch(section, "i)^AI\.Action\.")
+                continue
+            fields := this._raw[section]
+            id := Trim(SubStr(section, 11))
+            if (id = "")
+                continue
+            lower := StrLower(id)
+            if seen.Has(lower) {
+                this._Warn("duplicate", section, "", Strings.T("重复的 AI 动作已忽略：") . id)
+                continue
+            }
+            seen[lower] := true
+            enabledRaw := StrLower(Trim(this._Field(fields, "Enabled")))
+            enabled := not (enabledRaw = "0" or enabledRaw = "false" or enabledRaw = "no" or enabledRaw = "off")
+            favoriteRaw := StrLower(Trim(this._Field(fields, "Favorite")))
+            favorite := (favoriteRaw = "1" or favoriteRaw = "true" or favoriteRaw = "yes" or favoriteRaw = "on")
+            entries.Push(Map(
+                "Id", id,
+                "Label", Trim(this._Field(fields, "Label")),
+                "Prompt", Trim(this._Field(fields, "Prompt")),
+                "Enabled", enabled,
+                "Model", Trim(this._Field(fields, "Model")),
+                "MaxTokens", Trim(this._Field(fields, "MaxTokens")),
+                "Temperature", Trim(this._Field(fields, "Temperature")),
+                "Favorite", favorite
+            ))
+        }
+        return entries
+    }
+
     Replace(section, fields) {
         section := this._CanonicalSection(section)
+        if not this._raw.Has(section)
+            this._sectionOrder.Push(section)
         copy := Map()
         for key, value in fields
             copy[key] := value
@@ -236,6 +235,12 @@ class ConfigStore {
         if not this._raw.Has(section)
             return false
         this._raw.Delete(section)
+        for index, existing in this._sectionOrder {
+            if (existing = section) {
+                this._sectionOrder.RemoveAt(index)
+                break
+            }
+        }
         this._ApplyRaw()
         return true
     }
@@ -249,7 +254,7 @@ class ConfigStore {
         bak := this._path . ".bak"
         try {
             ; Keep the previous good backup instead of overwriting it with a
-            ; freshly-migrated (possibly empty) file.
+            ; freshly-initialized (possibly empty) file.
             if FileExist(bak)
                 FileCopy(bak, bak . "." . FormatTime(, "yyyyMMdd-HHmmss"), 1)
             FileCopy(this._path, bak, 1)
@@ -268,14 +273,16 @@ class ConfigStore {
         lines.Push("; Capslock2 settings (schema v2)")
         lines.Push("")
         this._WriteSection(lines, "Meta", Map("Version", ConfigSchema.Version))
-        for section in ["Basic", "Notify", "Trans"]
+        for section in ["Basic", "Notify", "Trans", "AI"]
             this._WriteSchemaSection(lines, section)
+        this._WriteAiActions(lines)
 
-        for section, fields in this._raw {
+        for section in this._OrderedSections() {
+            fields := this._raw[section]
             lower := StrLower(section)
-            if (lower = "meta" or lower = "basic" or lower = "notify" or lower = "trans")
+            if (lower = "meta" or lower = "basic" or lower = "notify" or lower = "trans" or lower = "ai")
                 continue
-            if RegExMatch(section, "i)^Keymap(_|$)") or RegExMatch(section, "i)^Managed\.") or (lower = "switch")
+            if RegExMatch(section, "i)^Keymap(_|$)") or RegExMatch(section, "i)^Managed\.") or RegExMatch(section, "i)^AI\.Action\.") or (lower = "switch")
                 continue
             this._WriteSection(lines, section, fields)
         }
@@ -286,10 +293,19 @@ class ConfigStore {
         return lines
     }
 
+    ; Action sections are written in Map order instead of the alphabetical order
+    ; _WriteMatching uses: sorting them would silently reshuffle the menu.
+    _WriteAiActions(lines) {
+        for section in this._OrderedSections() {
+            if RegExMatch(section, "i)^AI\.Action\.")
+                this._WriteSection(lines, section, this._raw[section])
+        }
+    }
+
     Save() {
         if this._refuseWrite
             return Result.FailWith("config_readonly", Strings.T("配置只读（版本更新或读取失败），未保存"), this._path)
-        return this._WriteLines(this.Serialize(), this._path, true)
+        return this._WriteLines(this.Serialize(), this._path)
     }
 
     ; Writes the current in-memory config to an arbitrary path. Used for export
@@ -297,10 +313,10 @@ class ConfigStore {
     ExportTo(path) {
         if (Trim(path) = "")
             return Result.FailWith("bad_path", Strings.T("没有导出路径"), this._path)
-        return this._WriteLines(this.Serialize(), path, false)
+        return this._WriteLines(this.Serialize(), path)
     }
 
-    _WriteLines(lines, target, touch) {
+    _WriteLines(lines, target) {
         temp := target . ".tmp"
         try {
             handle := FileOpen(temp, "w", "UTF-8-RAW")
@@ -314,8 +330,6 @@ class ConfigStore {
             try FileDelete(temp)
             return Result.FailWith("config_write", e.Message, target)
         }
-        if touch
-            this.Touch()
         return Result.Success(target)
     }
 
@@ -366,38 +380,73 @@ class ConfigStore {
     ; === Load helpers ===
     ; Returns {Ok, Data, Message}. A failed read must not be confused with an
     ; empty/new config, otherwise defaults can overwrite the user's file.
+    ;
+    ; The file is written as UTF-8 without a BOM. IniRead decodes with the ANSI
+    ; code page (Chinese prompts and paths become mojibake) and returns section
+    ; names sorted (which would reshuffle the AI menu), so parse the file we
+    ; wrote ourselves: UTF-8, file order preserved.
     _ReadIni() {
         data := Map()
-        try sectionNames := IniRead(this._path)
+        order := []
+        try content := FileRead(this._path, "UTF-8")
         catch as e
-            return {Ok: false, Data: data, Message: Strings.T("无法读取配置：") . e.Message}
-        for rawSection in StrSplit(sectionNames, "`n") {
-            rawSection := Trim(StrReplace(rawSection, Chr(0xFEFF), ""), "`r`t ")
-            if (rawSection = "")
+            return {Ok: false, Data: data, Order: order, Message: Strings.T("无法读取配置：") . e.Message}
+
+        content := StrReplace(content, Chr(0xFEFF), "")
+        current := ""
+        seen := Map()
+        for line in StrSplit(content, "`n") {
+            line := Trim(line, " `r`t")
+            if (line = "" or SubStr(line, 1, 1) = ";")
                 continue
-            section := this._CanonicalSection(rawSection)
-            if not data.Has(section)
-                data[section] := Map()
-            try content := IniRead(this._path, rawSection)
-            catch as e
-                return {Ok: false, Data: data, Message: Format(Strings.T("无法读取 [{}]：{}"), rawSection, e.Message)}
-            seen := Map()
-            for line in StrSplit(content, "`n") {
-                line := Trim(line, "`r`t ")
-                if (line = "")
-                    continue
-                eq := InStr(line, "=")
-                if (eq < 2)
-                    continue
-                key := this._CanonicalKey(section, SubStr(line, 1, eq - 1))
-                value := SubStr(line, eq + 1)
-                if seen.Has(StrLower(key))
-                    this._Warn("duplicate", section, key, Strings.T("重复键；后一个值生效"))
-                seen[StrLower(key)] := true
-                data[section][key] := value
+            if (SubStr(line, 1, 1) = "[") {
+                ; Windows' profile parser accepts a missing "]"; so do we, so a
+                ; typo marks the file as readable instead of read-only.
+                close := InStr(line, "]")
+                if (close >= 2)
+                    rawSection := Trim(SubStr(line, 2, close - 2), " `t")
+                else
+                    rawSection := Trim(SubStr(line, 2), " `t")
+                current := this._CanonicalSection(rawSection)
+                if not data.Has(current) {
+                    data[current] := Map()
+                    order.Push(current)
+                }
+                seen := Map()
+                continue
             }
+            if (current = "")
+                continue
+            eq := InStr(line, "=")
+            if (eq < 2)
+                continue
+            key := this._CanonicalKey(current, Trim(SubStr(line, 1, eq - 1), " `t"))
+            value := Trim(SubStr(line, eq + 1), " `t")
+            if seen.Has(StrLower(key))
+                this._Warn("duplicate", current, key, Strings.T("重复键；后一个值生效"))
+            seen[StrLower(key)] := true
+            data[current][key] := value
         }
-        return {Ok: true, Data: data, Message: ""}
+        return {Ok: true, Data: data, Order: order, Message: ""}
+    }
+
+    ; Sections in file order, skipping anything removed since the load.
+    _OrderedSections() {
+        names := []
+        for section in this._sectionOrder {
+            if this._raw.Has(section)
+                names.Push(section)
+        }
+        return names
+    }
+
+    _MetaVersion() {
+        meta := this._CanonicalSection("Meta")
+        if not this._raw.Has(meta)
+            return 0
+        try return Integer(this._Field(this._raw[meta], "Version"))
+        catch
+            return 0
     }
 
     _ApplyRaw() {
@@ -407,10 +456,7 @@ class ConfigStore {
 
         for section, fields in this._raw {
             if not ConfigSchema.Sections().Has(section) {
-                lower := StrLower(section)
-                isDynamic := (lower = "meta" or lower = "switch"
-                    or RegExMatch(section, "i)^Keymap(_|$)") or RegExMatch(section, "i)^Managed\."))
-                if not isDynamic
+                if not this._IsDynamicSection(section)
                     this._Warn("unknown_section", section, "", Strings.T("未知段已保留但不会使用"))
                 continue
             }
@@ -430,11 +476,24 @@ class ConfigStore {
         }
     }
 
+    ; Sections the program owns but the schema does not enumerate. Unknown keys
+    ; inside them are preserved, and they are not reported as unknown sections.
+    _IsDynamicSection(section) {
+        lower := StrLower(section)
+        return (lower = "meta" or lower = "switch"
+            or RegExMatch(section, "i)^Keymap(_|$)")
+            or RegExMatch(section, "i)^Managed\.")
+            or RegExMatch(section, "i)^AI\.Action\."))
+    }
+
     _Defaults() {
         data := Map()
         data["Basic"] := ConfigSchema.Defaults("Basic")
         data["Notify"] := ConfigSchema.Defaults("Notify")
         data["Trans"] := ConfigSchema.Defaults("Trans")
+        data["AI"] := ConfigSchema.Defaults("AI")
+        for id in ConfigStore.SeededAiActions
+            data["AI.Action." . id] := Map("Enabled", "1")
         data["Switch"] := Map("NotePad", "notepad.exe")
         data["Keymap"] := Map(
             "1", "QWindow(1)", "2", "QWindow(2)", "3", "QWindow(3)",
@@ -447,7 +506,7 @@ class ConfigStore {
             "k", "Send({Blind}{Up})", "l", "Send({Blind}{Right})",
             "left", "Send({Blind}#^{Left})", "right", "Send({Blind}#^{Right})",
             "space", "WindowToggleOnTop",
-            "t", "TranslateSelected", "tab", "SameWindowSwitch",
+            "t", "TranslateSelected", "s", "AiMenu", "b", "AiAssistant", "tab", "SameWindowSwitch",
             "u", "Send({Blind}{PgUp})", "p", "Send({Blind}{PgDn})",
             "c", "Send({Blind}^{Insert})", "v", "Send({Blind}+{Insert})",
             "up", "Send({Blind}{Volume_Up})", "down", "Send({Blind}{Volume_Down})",
@@ -456,7 +515,14 @@ class ConfigStore {
             "esc", "ToggleSuspend"
         )
         data["Meta"] := Map("Version", ConfigSchema.Version)
-        return data
+        order := []
+        for name in ["Basic", "Notify", "Trans", "AI"]
+            order.Push(name)
+        for id in ConfigStore.SeededAiActions
+            order.Push("AI.Action." . id)
+        for name in ["Switch", "Keymap", "Meta"]
+            order.Push(name)
+        return {Data: data, Order: order}
     }
 
     _CanonicalSection(section) {
@@ -474,6 +540,8 @@ class ConfigStore {
             return "Keymap_" . SubStr(section, 8)
         if RegExMatch(section, "i)^managed\.")
             return "Managed." . SubStr(section, 9)
+        if RegExMatch(section, "i)^ai\.action\.")
+            return "AI.Action." . SubStr(section, 11)
         return section
     }
 

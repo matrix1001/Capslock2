@@ -18,13 +18,12 @@ class InputService {
     Resume() => this._caps.Resume()
     IsSuspended() => this._caps.IsSuspended()
     IsLatched() => this._caps.IsLatched()
-    HookHealthy() => this._caps.HookHealthy()
     HookRestarts() => this._caps.HookRestarts()
     HookStatus() => this._caps.HookStatus()
     ToggleCapsLock() => this._caps.ToggleCapsLock()
-    CapsToggles() => this._caps.CapsToggles()
     CaptureNext(callback) => this._caps.CaptureNext(callback)
     CancelCapture() => this._caps.CancelCapture()
+    ReleaseForInput() => this._caps.ReleaseForInput()
     CurrentLayer() => this._caps.CurrentLayer()
 
     IsCapturing {

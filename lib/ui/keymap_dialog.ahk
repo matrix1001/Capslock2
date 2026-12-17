@@ -1,23 +1,25 @@
 ; Keymap entry dialog: key capture, adapter hints, inline validation.
 class KeymapDialog {
-    static Open(model, input, layer, key, value, onSave) {
-        dialog := KeymapDialog(model, input, layer, key, value, onSave)
+    static Open(model, input, layer, key, value, onSave, ownerHwnd := 0) {
+        dialog := KeymapDialog(model, input, layer, key, value, onSave, ownerHwnd)
         dialog.Show()
     }
 
-    __New(model, input, layer, key, value, onSave) {
+    __New(model, input, layer, key, value, onSave, ownerHwnd := 0) {
         this._model := model
         this._input := input
         this._layer := layer
         this._key := key
         this._value := value
         this._onSave := onSave
+        this._ownerHwnd := ownerHwnd
         this._dialog := ""
     }
 
     Show() {
-        dialog := Gui(, Strings.T("编辑键位"))
-        dialog.SetFont("s10", "Segoe UI")
+        dialog := Gui(this._ownerHwnd ? "+Owner" . this._ownerHwnd : "", Strings.T("编辑键位"))
+        dialog.BackColor := "c" . UiTheme.Bg
+        dialog.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
         dialog.Add("Text", "x10 y12 w60", Strings.T("按键："))
         keyEdit := dialog.Add("Edit", "x70 y10 w240", this._key)
         capture := dialog.Add("Button", "x320 y8 w100", Strings.T("按键捕获"))
@@ -27,18 +29,26 @@ class KeymapDialog {
         dialog.Add("Text", "x10 y76 w60", Strings.T("适配器："))
         adapterDDL := dialog.Add("DropDownList", "x70 y74 w230", this._model.AdapterNames())
         adapterDDL.Choose(1)
-        helpText := dialog.Add("Text", "x10 y106 w430 h34 c707070", "")
+        helpText := dialog.Add("Text", "x10 y106 w430 h34 c" . UiTheme.TextMuted, "")
         insert := dialog.Add("Button", "x310 y72 w110", Strings.T("插入"))
         insert.OnEvent("Click", (*) => this._InsertAdapter(adapterDDL, valueEdit, helpText))
         adapterDDL.OnEvent("Change", (*) => this._ShowAdapterHelp(adapterDDL, helpText))
-        status := dialog.Add("Text", "x10 y146 w430 cC06060", "")
-        dialog.Add("Button", "x140 y172 w70", Strings.T("确定")).OnEvent("Click", (*) => this._AcceptKeymap(keyEdit, valueEdit, status))
-        dialog.Add("Button", "x220 y172 w70", Strings.T("取消")).OnEvent("Click", (*) => (this._CancelCapture(), dialog.Destroy()))
+        status := dialog.Add("Edit", "x10 y146 w430 h34 ReadOnly VScroll c" . UiTheme.TextError, "")
+        dialog.Add("Button", "x140 y188 w70 Default", Strings.T("确定")).OnEvent("Click", (*) => this._AcceptKeymap(keyEdit, valueEdit, status))
+        dialog.Add("Button", "x220 y188 w70", Strings.T("取消")).OnEvent("Click", (*) => (this._CancelCapture(), dialog.Destroy()))
         dialog.OnEvent("Escape", (*) => (this._CancelCapture(), dialog.Destroy()))
         dialog.OnEvent("Close", (*) => this._CancelCapture())
         this._ShowAdapterHelp(adapterDDL, helpText)
         this._dialog := dialog
-        dialog.Show("w450 h210")
+        UiDark.Apply(dialog)
+        if (this._ownerHwnd) {
+            placed := UiPlacement.OwnerCenter(this._ownerHwnd, 450, 226)
+            dialog.Show("x" . placed.X . " y" . placed.Y . " w450 h226")
+        } else {
+            dialog.Show("w450 h226")
+        }
+        UiDark.AfterShow(dialog)
+        keyEdit.Focus()
     }
 
     _CaptureKey(button, edit) {

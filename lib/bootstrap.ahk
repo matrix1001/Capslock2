@@ -8,7 +8,6 @@
 #Include core\reporter.ahk
 #Include core\paths.ahk
 #Include core\schema.ahk
-#Include core\migrate.ahk
 #Include core\keymap.ahk
 #Include core\registry.ahk
 #Include core\layers.ahk
@@ -27,6 +26,7 @@
 #Include services\input.ahk
 #Include services\managed.ahk
 #Include services\translate.ahk
+#Include services\ai.ahk
 #Include services\python.ahk
 
 #Include ui\strings.ahk
@@ -34,8 +34,16 @@
 #Include ui\strings_panels.ahk
 #Include ui\strings_app.ahk
 #Include ui\strings_services.ahk
+#Include ui\ui_theme.ahk
+#Include ui\ui_placement.ahk
+#Include ui\ui_text.ahk
+#Include ui\ui_motion.ahk
+#Include ui\ui_dark.ahk
 #Include ui\notify.ahk
-#Include ui\translate_popup.ahk
+#Include ui\result_popup.ahk
+#Include ui\ai_chat_popup.ahk
+#Include ui\prompt_input.ahk
+#Include ui\action_menu.ahk
 #Include ui\diagnostics.ahk
 #Include ui\about.ahk
 #Include ui\managed_panel.ahk

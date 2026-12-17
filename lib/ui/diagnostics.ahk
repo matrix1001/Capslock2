@@ -34,9 +34,10 @@ class DiagnosticsUi {
 
     Build() {
         this._gui := Gui(, Strings.T("Capslock2 诊断"))
-        this._gui.SetFont("s9", "Consolas")
+        this._gui.BackColor := "c" . UiTheme.Bg
+        this._gui.SetFont("s9 c" . UiTheme.TextPrimary, "Consolas")
         this._edit := this._gui.Add("Edit", "x10 y10 w600 h380 ReadOnly VScroll", this._Format())
-        this._gui.SetFont("s9", "Segoe UI")
+        this._gui.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
         this._gui.Add("Button", "x10 y400 w90", Strings.T("复制")).OnEvent("Click", (*) => this._Copy())
         this._gui.Add("Button", "x110 y400 w120", Strings.T("打开错误日志")).OnEvent("Click", (*) => this._openLog.Call())
         this._gui.Add("Button", "x240 y400 w90", Strings.T("刷新")).OnEvent("Click", (*) => this.Refresh())
@@ -45,12 +46,21 @@ class DiagnosticsUi {
         this._gui.Add("Button", "x560 y400 w60", Strings.T("关闭")).OnEvent("Click", (*) => this.Close())
         this._gui.OnEvent("Close", (*) => this.Close())
         this._gui.OnEvent("Escape", (*) => this.Close())
+        UiDark.Apply(this._gui)
         this._gui.Show("w630 h440")
+        UiDark.AfterShow(this._gui)
     }
 
     Refresh() {
-        if IsObject(this._edit)
-            this._edit.Value := this._Format()
+        if not IsObject(this._edit)
+            return
+        hEdit := this._edit.Hwnd
+        ; Keep the reader's place: replacing the text scrolls a multiline Edit
+        ; back to the top, so restore the previous first visible line.
+        firstLine := DllCall("SendMessageW", "Ptr", hEdit, "UInt", 0xCE, "Ptr", 0, "Ptr", 0, "Ptr")
+        this._edit.Value := this._Format()
+        if (firstLine > 0)
+            DllCall("SendMessageW", "Ptr", hEdit, "UInt", 0xB6, "Ptr", 0, "Ptr", firstLine, "Ptr")
     }
 
     Close() {

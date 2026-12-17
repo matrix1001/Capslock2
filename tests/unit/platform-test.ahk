@@ -27,6 +27,41 @@ class FakeWinHttp {
     }
 }
 
+; Same duck type as WinHttpRequest, minus ResponseText: the decoder must fall
+; back to the raw UTF-8 bytes, which is the only path OpenAI-compatible servers
+; exercise (their Content-Type has no charset).
+class FakeBinaryWinHttp {
+    Status := 200
+    _body := ""
+    __New(status, body) {
+        this.Status := status
+        this._body := body
+    }
+    ResponseBody => this._body
+    WaitForResponse(timeout := 0) => true
+}
+
+class FakeTlsWinHttp {
+    Status := 0
+    WaitForResponse(timeout := 0) {
+        throw Error("(0x80072F7D) 安全频道支持出错")
+    }
+    Abort() {
+    }
+}
+
+class FakeRetry {
+    NextRequest := ""
+    Calls := 0
+    __New(nextRequest) {
+        this.NextRequest := nextRequest
+    }
+    Next() {
+        this.Calls += 1
+        return Result.Success(this.NextRequest)
+    }
+}
+
 TestMain()
 TestMain() {
     Assert.Begin()
@@ -75,8 +110,10 @@ TestMain() {
 
     fail := HttpClient.MapError(Error("0x80072EE2 timeout"))
     Assert.Equal(fail.Code, "timeout", "http timeout mapping")
+    Assert.True(fail.Retryable, "timeout failures are retryable")
     fail := HttpClient.MapError(Error("0x800C0005 name not resolved"))
     Assert.Equal(fail.Code, "network", "http dns mapping")
+    Assert.True(fail.Retryable, "network failures are retryable")
 
     ; Async requests are polled from a timer; Poll must never block and must
     ; classify completion, HTTP errors and cancellation.
@@ -89,14 +126,65 @@ TestMain() {
     Assert.Equal(outcome.Text, "ok", "async body")
 
     limited := HttpRequest(FakeWinHttp(4, 429, ""))
-    Assert.Equal(limited.Poll().Failure.Code, "api_limit", "async 429")
+    limitedOutcome := limited.Poll()
+    Assert.Equal(limitedOutcome.Failure.Code, "api_limit", "async 429")
+    Assert.True(limitedOutcome.Failure.Retryable, "429 is retryable")
 
     failed := HttpRequest(FakeWinHttp(4, 503, ""))
-    Assert.Equal(failed.Poll().Failure.Code, "http_status", "async 503")
+    failedOutcome := failed.Poll()
+    Assert.Equal(failedOutcome.Failure.Code, "http_status", "async 503")
+    Assert.True(failedOutcome.Failure.Retryable, "503 is retryable")
 
     cancelled := HttpRequest(FakeWinHttp(4, 200, "late"))
     cancelled.Abort()
     Assert.Equal(cancelled.Poll().Failure.Code, "cancelled", "async abort")
+
+    ; WinHTTP secure-channel failures get one TLS 1.2 retry, then give up.
+    Assert.True(HttpClient.IsTlsError("(0x80072F7D) 安全频道支持出错"), "tls channel error recognized")
+    Assert.True(HttpClient.IsTlsError("0x80072EFE connection failed"), "legacy secure channel error recognized")
+    Assert.False(HttpClient.IsTlsError("0x80072EE2 timeout"), "timeout is not a tls error")
+
+    retryA := FakeRetry(FakeWinHttp(4, 200, "fallback ok"))
+    tlsRetryA := HttpRequest(FakeTlsWinHttp(), retryA.Next.Bind(retryA))
+    Assert.Equal(tlsRetryA.Poll().State, "pending", "tls fallback schedules retry")
+    Assert.Equal(retryA.Calls, 1, "tls fallback retried once")
+    retriedOutcome := tlsRetryA.Poll()
+    Assert.Equal(retriedOutcome.State, "done", "tls fallback request completes")
+    Assert.Equal(retriedOutcome.Text, "fallback ok", "tls fallback response text")
+    Assert.Equal(retryA.Calls, 1, "completed retry is not repeated")
+
+    retryB := FakeRetry(FakeTlsWinHttp())
+    tlsRetryB := HttpRequest(FakeTlsWinHttp(), retryB.Next.Bind(retryB))
+    Assert.Equal(tlsRetryB.Poll().State, "pending", "tls fallback starts")
+    failedRetry := tlsRetryB.Poll()
+    Assert.Equal(failedRetry.State, "error", "failed tls fallback reports error")
+    Assert.Equal(retryB.Calls, 1, "tls fallback is attempted only once")
+
+    ; UTF-8 body decoding: JSON is UTF-8, but servers often omit the charset,
+    ; which makes WinHTTP decode ResponseText as Latin-1. Raw bytes win.
+    bytes := HttpClient.Utf8Bytes("中文")
+    Assert.Equal(bytes.MaxIndex() + 1, 6, "utf-8 byte array length")
+
+    decoded := HttpRequest(FakeBinaryWinHttp(200, HttpClient.Utf8Bytes("你好，世界"))).Poll()
+    Assert.Equal(decoded.State, "done", "utf-8 body done")
+    Assert.Equal(decoded.Text, "你好，世界", "utf-8 body decoded")
+    Assert.Equal(decoded.Status, 200, "status reported on success")
+
+    plain := HttpRequest(FakeWinHttp(4, 200, "fallback text")).Poll()
+    Assert.Equal(plain.Text, "fallback text", "response text fallback")
+    Assert.Equal(plain.Status, 200, "status reported on fallback")
+
+    unauthorized := HttpRequest(FakeBinaryWinHttp(401, HttpClient.Utf8Bytes("{}"))).Poll()
+    Assert.Equal(unauthorized.Failure.Code, "auth", "401 maps to auth")
+    Assert.False(unauthorized.Failure.Retryable, "401 is not retryable")
+
+    forbidden := HttpClient.ReadResponse(FakeBinaryWinHttp(403, HttpClient.Utf8Bytes("{}")))
+    Assert.Equal(forbidden.Failure.Code, "auth", "403 maps to auth")
+    Assert.False(forbidden.Failure.Retryable, "403 is not retryable")
+
+    emptyBody := HttpClient.ReadResponse(FakeBinaryWinHttp(200, HttpClient.Utf8Bytes("")))
+    Assert.Equal(emptyBody.State, "done", "empty body is not an error")
+    Assert.Equal(emptyBody.Text, "", "empty body decodes to empty text")
 
     processes := ProcessService()
     res := processes.RunBounded("cmd /c exit 0", 5)

@@ -11,8 +11,6 @@ class HookHost {
         this._onUp := onUp
     }
 
-    IsRunning() => this.IsHealthy()
-
     IsHealthy() {
         try return IsObject(this._ih) and this._ih.InProgress
         catch

@@ -16,8 +16,6 @@ class Strings {
         return this._lang
     }
 
-    static Language() => this._lang
-
     static Resolve(language) {
         value := Trim(StrLower(language))
         if (value = "zh" or value = "en")

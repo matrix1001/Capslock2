@@ -18,10 +18,6 @@ class ManagedService {
         this.Reload()
     }
 
-    SetOnChanged(fn) {
-        this._listeners := [fn]
-    }
-
     AddListener(fn) {
         this._listeners.Push(fn)
     }
@@ -59,18 +55,6 @@ class ManagedService {
     }
 
     GetEntries() => this._entries
-
-    GetSummary() {
-        parts := []
-        for entry in this._entries {
-            if (entry["State"] = "Running")
-                parts.Push(entry["Name"])
-        }
-        out := ""
-        for part in parts
-            out .= (out = "" ? "" : ", ") . part
-        return out
-    }
 
     Counts() {
         counts := Map(

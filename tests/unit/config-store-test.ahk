@@ -4,7 +4,6 @@
 #Include ..\..\lib\core\result.ahk
 #Include ..\..\lib\core\reporter.ahk
 #Include ..\..\lib\core\schema.ahk
-#Include ..\..\lib\core\migrate.ahk
 #Include ..\..\lib\services\config_store.ahk
 #Include ..\lib\assert.ahk
 
@@ -24,6 +23,7 @@ TestMain() {
     Assert.Equal(store.Get("Basic", "Admin"), 0, "default bool")
     Assert.Equal(store.Get("Basic", "ShortPress"), "ToggleCapsLock", "default adapter")
     Assert.True(store.GetKeymapSections().Has("Keymap"), "default keymap present")
+    Assert.Equal(store.GetRaw("Keymap", "b"), "AiAssistant", "default assistant key")
 
     res := store.Set("Basic", "Admin", 1)
     Assert.True(res.Ok, "set known key")
@@ -72,16 +72,14 @@ TestMain() {
     Assert.Equal(entries[1]["Name"], "Test", "managed entry name")
     Assert.Equal(entries[1]["Kind"], "process", "managed entry kind")
 
-    ; v1 migration: legacy 4th-plane key removed, Meta version stamped, backup made.
-    v1 := dir . "\v1.ini"
-    FileAppend("[Basic]`nAdmin=0`n[Keymap]`nh=Send({Left})`nwin_alt_h=Send({Up})`n", v1, "UTF-8")
-    migrated := ConfigStore({Path: v1, Explicit: true}, NullReporter())
-    res := migrated.Load()
-    Assert.True(res.Warnings.Length > 0, "migration warnings")
-    text := FileRead(v1, "UTF-8")
-    Assert.Contains(text, "[Meta]", "migration stamps Meta")
-    Assert.False(InStr(text, "win_alt_h"), "legacy key removed")
-    Assert.True(FileExist(v1 . ".bak"), "migration backup")
+    ; Old configs are read as-is; a save stamps the current version.
+    legacy := dir . "\legacy.ini"
+    WriteText(legacy, "[Basic]`nAdmin=0`n")
+    legacyStore := ConfigStore({Path: legacy, Explicit: true}, NullReporter())
+    legacyLoaded := legacyStore.Load()
+    Assert.True(legacyLoaded.Ok, "old config without Meta loads")
+    Assert.True(legacyStore.Save().Ok, "old config saves")
+    Assert.Contains(FileRead(legacy, "UTF-8"), "[Meta]", "save stamps Meta")
 
     ; Newer configs are read-only.
     newer := dir . "\newer.ini"
@@ -91,11 +89,48 @@ TestMain() {
     Assert.True(res.Refused, "newer config refused")
     Assert.False(future.Save().Ok, "newer config not writable")
 
+    ; [AI.Action.*] sections are dynamic: seeded for new configs, ordered by
+    ; their position in the file, and order must survive a save/reload round trip.
+    aiPath := dir . "\ai.ini"
+    aiStore := ConfigStore({Path: aiPath, Explicit: true}, NullReporter())
+    aiStore.Load()
+    Assert.Equal(aiStore.Get("AI", "Model"), "deepseek-chat", "AI default model")
+    Assert.Equal(aiStore.Get("AI", "Timeout"), 60, "AI default timeout")
+    seeded := aiStore.GetAiActions()
+    Assert.Equal(seeded.Length, 7, "seven AI actions seeded")
+    Assert.Equal(seeded[1]["Id"], "Translate", "seed order starts with Translate")
+    Assert.True(seeded[1]["Enabled"], "seeded action is enabled by default")
+
+    for entry in seeded
+        aiStore.RemoveSection("AI.Action." . entry["Id"])
+    aiStore.Replace("AI.Action.Review", Map("Enabled", "1"))
+    aiStore.Replace("AI.Action.Translate", Map("Enabled", "0", "Label", "译"))
+    Assert.True(aiStore.Save().Ok, "AI actions save")
+    aiStore.Load()
+    reordered := aiStore.GetAiActions()
+    Assert.Equal(reordered.Length, 2, "removed actions stay removed")
+    Assert.Equal(reordered[1]["Id"], "Review", "action order survives save")
+    Assert.Equal(reordered[2]["Id"], "Translate", "second action order survives save")
+    Assert.False(reordered[2]["Enabled"], "disabled action is parsed")
+    Assert.Equal(reordered[2]["Label"], "译", "custom label is parsed")
+
+    ; A case-variant duplicate keeps the first and warns.
+    FileAppend("`n[AI.Action.translate]`nEnabled=1`n", aiPath, "UTF-8")
+    aiStore.Load()
+    Assert.Equal(aiStore.GetAiActions().Length, 2, "duplicate action id is ignored")
+    duplicateWarned := false
+    for item in aiStore.Warnings()
+        if (item.Code = "duplicate" and InStr(item.Section, "AI.Action."))
+            duplicateWarned := true
+    Assert.True(duplicateWarned, "duplicate action id warns")
+
     ; Cleanup
     try FileDelete(path)
     try FileDelete(path . ".bak")
-    try FileDelete(v1)
+    try FileDelete(legacy)
     try FileDelete(newer)
+    try FileDelete(aiPath)
+    try FileDelete(aiPath . ".bak")
     try DirDelete(dir)
 
     Assert.Done()

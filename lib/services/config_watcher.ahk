@@ -1,4 +1,4 @@
-﻿; Polls the config file and script folders; emits callbacks, does not notify.
+; Polls the config file and lib/; emits callbacks, does not notify.
 class ConfigWatcher {
     _config := ""
     _tasks := ""

@@ -155,16 +155,5 @@ class KeymapService {
     ShortPress() => this._shortPress
     Warnings() => this._warnings
     Advisories() => this._advisories
-    BaseBindings() => this._base
-    LayerBindings(layer) {
-        lower := StrLower(layer)
-        return this._layers.Has(lower) ? this._layers[lower] : Map()
-    }
-    Layers() {
-        out := []
-        for layer, _ in this._layers
-            out.Push(layer)
-        return out
-    }
     Count() => this._base.Count
 }

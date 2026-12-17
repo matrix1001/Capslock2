@@ -1,4 +1,4 @@
-﻿#Requires AutoHotkey v2.0.33+
+#Requires AutoHotkey v2.0.33+
 #Warn All, StdOut
 #Include ..\lib\harness.ahk
 #Include ..\..\lib\core\result.ahk
@@ -89,7 +89,7 @@ TestMain() {
     sink := QuietReporter()
     hits := Counter()
     service := ManagedService(config, process, sink, tasks)
-    service.SetOnChanged(ObjBindMethod(hits, "Hit"))
+    service.AddListener(ObjBindMethod(hits, "Hit"))
 
     Assert.Equal(service.GetStatus("Probe").State, "Stopped", "initial state")
     Assert.Equal(service.Snapshot().Length, 1, "snapshot size")

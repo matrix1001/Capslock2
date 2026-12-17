@@ -172,7 +172,6 @@ class CapsController {
 
     IsSuspended() => this._suspended
     IsLatched() => this._latched
-    HookHealthy() => this._hook.IsHealthy()
     HookRestarts() => this._hookRestarts
 
     HookStatus() {
@@ -278,6 +277,21 @@ class CapsController {
         this._lastTapTick := 0
         this._hook.StopAsync(this._tasks)
         this._reporter.Info(Strings.T("修饰层已解锁"))
+    }
+
+    ; A focused dialog (the custom-prompt window) needs ordinary typing. A
+    ; held or latched layer's InputHook suppresses every key, so end the layer
+    ; instead of leaving the dialog unable to receive input.
+    ReleaseForInput() {
+        if this._suspended
+            return
+        if this._latched
+            this._Unlatch()
+        if (this._state = "Held") {
+            this._state := "Idle"
+            this._keysConsumed := true
+        }
+        this._hook.Stop()
     }
 
     ; === Dispatch ===

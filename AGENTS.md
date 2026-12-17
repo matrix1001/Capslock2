@@ -2,7 +2,7 @@
 
 Capslock2 turns CapsLock into a configurable modifier layer on Windows: cursor, window switching, translation, Python and managed apps. It is a single AutoHotkey v2 process; every binding comes from `Settings.ini`, and keymap strings resolve to registered adapters.
 
-This file is the working agreement for agents and contributors. `docs/architecture.md` is the design record; the v4 refactor is complete and its plan is in git history if needed.
+This file is the working agreement for agents and contributors. `docs/architecture.md` is the current design record; history lives in git.
 
 ## Requirements and commands
 
@@ -12,12 +12,12 @@ AutoHotkey **v2.0.33+** (CI pins 2.0.33). No build step.
 # Syntax check (exit 0 = ok)
 & "$env:ProgramFiles\AutoHotkey\v2\AutoHotkey64.exe" /validate .\capslock2.ahk
 
-# Full suite: /validate + 32 unit tests + 5 structural gates = 38 checks.
+# Full suite: /validate + 34 unit tests + 4 structural gates = 39 checks.
 # Fails on any "==> Warning:" line. Run after every change.
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
 
 # Portable release zip (runs the suite unless -SkipTests). Never tags or pushes.
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.1.0
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.2.0
 ```
 
 - **Entry point:** `capslock2.ahk` — directives, hooks, `#Include lib\bootstrap.ahk`, `App().Start()`.
@@ -41,22 +41,22 @@ A modal error box steals focus and blocks the desktop. This applies to probes, t
 
 | Layer | Role |
 |---|---|
-| `core/` | Pure logic: `Result`/`Failure`, schema, migration, keymap parsing, registry, paths, JSON |
+| `core/` | Pure logic: `Result`/`Failure`, schema, keymap parsing, registry, paths, JSON |
 | `platform/` | Windows/AHK side effects: clipboard, process, window, WinHTTP, InputHook, autostart |
-| `services/` | Config store/watcher, keymap, Caps state machine, input facade, managed, translate, Python |
-| `ui/` | `strings*`, tray, settings model/GUI and dialogs, diagnostics, about, managed panel, translate popup |
+| `services/` | Config store/watcher, keymap, Caps state machine, input facade, managed, translate, AI, Python |
+| `ui/` | `strings*`, tray, settings model/GUI and dialogs, diagnostics, about, managed panel, result popup, AI chat popup, AI action menu |
 | `app/` | `TaskHost`, `HotkeyBinder`, built-in adapters, `App` composition root |
 
 Contracts worth preserving:
 
-- `App` builds and owns the graph (`Notifier` → `ConfigStore` → `TaskHost` → platform → services → registry → UI). `ReloadConfig` re-reads config and reconfigures notifier/translate/strings; it does not rebuild services.
+- `App` builds and owns the graph (`Notifier` → `ConfigStore` → `TaskHost` → platform → services → registry → UI). `ReloadConfig` re-reads config and reconfigures notifier/translate/AI/strings; it does not rebuild services.
 - `TaskHost` is the only `SetTimer` caller; `HotkeyBinder` is the only `Hotkey`/`HotIf` caller.
 - UI receives a command `Map` (`reload`, `reloadScript`, `settings`, `diagnostics`, `managedPanel`, `managedStartAll`, `managedStopAll`, `toggleFullScreen`, `toggleStartup`, `setMsgLevel`, `about`, ...) and never references `App`.
 - Services return `Result{Ok, Value, Failure}`; `App.ReportFailure` maps failure codes to Info/Warn/Error.
 
 ### Config
 
-Schema defaults/types live in `ConfigSchema`; `Get("Basic", "DoubleTapMs")` returns a typed value and unknown keys throw. `[Meta] Version=2` migrates on load, then the store validates and saves atomically (`.tmp` + `FileMove`). Unknown keys/sections are preserved and warned about; comments and ordering are not preserved. `ConfigWatcher` polls the config and `lib/`/`script/` and emits callbacks only.
+Schema defaults/types live in `ConfigSchema`; `Get("Basic", "DoubleTapMs")` returns a typed value and unknown keys throw. `[Meta] Version=2` only protects against a newer program's config (read-only + warning); there is no migration. The store validates and saves atomically (`.tmp` + `FileMove`); unknown keys/sections are preserved and warned about; comments and ordering are not preserved. `ConfigWatcher` polls the config and `lib/` and emits callbacks only.
 
 ### Keymap and adapters
 
@@ -78,18 +78,19 @@ Schema defaults/types live in `ConfigSchema`; `Get("Basic", "DoubleTapMs")` retu
 
 - Unit tests live in `tests/unit/` and use `tests/lib/harness.ahk` + `assert.ahk`; fakes cover clock/hook/keymap/window/tasks/process/HTTP. The harness includes the string tables so every test can call `Strings.T`.
 - `/validate` after every edit; the runner fails on `==> Warning:`.
-- Real keyboard behaviour (Caps prefix, key-up, Alt/Win, latch, suspend/resume) cannot be automated because InputHook ignores synthetic input; verify it manually before a release (the current checklist lives in `temp/`, together with the release notes, until it has been executed).
+- Real keyboard behaviour (Caps prefix, key-up, Alt/Win, latch, suspend/resume) cannot be automated because InputHook ignores synthetic input; verify it manually before a release using the smoke list in `docs/architecture.md`.
 - Class names and global variables share a namespace: avoid locals named `result`, `text`, `binding`, `map`, `type`, `clock`, `reporter`, `entry` where a class/function has that name. `#Warn All, StdOut` reports these as `LocalSameAsGlobal`.
 - Source files are UTF-8 without BOM. Do not round-trip them through Windows PowerShell 5.1 `Get-Content`/`Set-Content` (it decodes them as ANSI); use an editor or `[IO.File]::ReadAllText`/`WriteAllText`.
 
 ## Privacy and safety
 
 - Translation sends the selected text to MyMemory over HTTPS and caps requests at 500 UTF-8 bytes. Classic `Edit` controls are read with native messages (no clipboard); password fields are refused. Other apps fall back to the clipboard.
-- There is no telemetry. Do not add network calls beyond the documented translation path without updating README/FAQ and the privacy note.
+- There is no telemetry. Do not add network calls beyond the documented translation and AI paths without updating README/FAQ and the privacy note.
+- AI prompts may contain explicit `{{app}}`, `{{window}}` and `{{clipboard}}` placeholders; only those requested values are read and sent, and they are clipped by `[AI] MaxInputChars`. An action can override `Model`, `MaxTokens` and `Temperature`. Prompts with a nonempty `{{clipboard}}` show a source-owned pre-send confirmation (cache hits skip it), and the result window displays a context summary; the general `AiAssistant` entry does not read a selection.
 - Capslock2 is a plain AHK script: no installer and no bundled exe. Keep it that way unless a release decision says otherwise.
 
 ## Change policy
 
-- Keep the suite green (38/38) and run `/validate` after edits.
-- Do not push, move tags or publish a release unless explicitly asked. Releases are cut from a snapshot branch, not by publishing the development history.
-- Do not rename user-visible INI keys or adapter names without a migration and a CHANGELOG entry.
+- Keep the suite green (39/39) and run `/validate` after edits.
+- Do not push, move tags or publish a release unless explicitly asked. `main` keeps the release history: each release adds one commit on top of the previous `main`, built from the `dev` tree; never publish development history. Do not rewrite existing `main` history.
+- Do not rename user-visible INI keys or adapter names without a CHANGELOG entry and a deliberate schema/version decision.

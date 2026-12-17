@@ -138,14 +138,14 @@ class Keymap {
 
     static NormalizeKey(key) {
         key := StrLower(key)
-        static legacy := Map(
+        static aliases := Map(
             "``", "backquote", "-", "minus", "=", "equal",
             "[", "lbracket", "]", "rbracket", "\", "backslash",
             ";", "semicolon", "'", "quote", ",", "comma",
             ".", "dot", "/", "slash", " ", "space",
             "`t", "tab", "`n", "enter", "escape", "esc"
         )
-        return legacy.Has(key) ? legacy[key] : key
+        return aliases.Has(key) ? aliases[key] : key
     }
 
     ; Wheel bindings are served by HotkeyBinder's WheelUp/WheelDown hotkeys, not

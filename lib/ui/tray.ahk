@@ -273,15 +273,24 @@ class TrayUi {
 
     _ShowProxyGui() {
         dialog := Gui(, Strings.T("编辑系统代理"))
-        dialog.Add("Text", "x10 w60", Strings.T("ip:端口"))
-        dialog.Add("Edit", "vServer ym w200", ProxyRegistry.Server())
+        dialog.BackColor := "c" . UiTheme.Bg
+        dialog.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
+        dialog.Add("Text", "x12 y14 w60", Strings.T("ip:端口"))
+        dialog.Add("Edit", "vServer x78 y10 w230", ProxyRegistry.Server())
+        ; Themed checkboxes draw black captions on Windows 11 23H2, so keep the
+        ; caption in a separate Text control outside the narrow dark box.
         if ProxyRegistry.Enabled()
-            dialog.Add("Checkbox", "vEnable x10 Checked3", Strings.T("启用系统代理"))
+            enableBox := dialog.Add("Checkbox", "vEnable x12 y44 w32 Checked3", "")
         else
-            dialog.Add("Checkbox", "vEnable x10", Strings.T("启用系统代理"))
-        dialog.Add("Button", "default w100 x40", Strings.T("确定")).OnEvent("Click", (*) => this._SubmitProxy(dialog))
-        dialog.Add("Button", "w100 yp", Strings.T("取消")).OnEvent("Click", (*) => dialog.Destroy())
-        dialog.Show()
+            enableBox := dialog.Add("Checkbox", "vEnable x12 y44 w32", "")
+        UiDark.ThemeCheckBox(enableBox)
+        enableLabel := dialog.Add("Text", "x52 y44 w220", Strings.T("启用系统代理"))
+        enableLabel.OnEvent("Click", (*) => enableBox.Value := enableBox.Value ? 0 : 1)
+        dialog.Add("Button", "x120 y86 w80 Default", Strings.T("确定")).OnEvent("Click", (*) => this._SubmitProxy(dialog))
+        dialog.Add("Button", "x210 y86 w80", Strings.T("取消")).OnEvent("Click", (*) => dialog.Destroy())
+        UiDark.Apply(dialog)
+        dialog.Show("w330 h130")
+        UiDark.AfterShow(dialog)
     }
 
     _SubmitProxy(dialog) {

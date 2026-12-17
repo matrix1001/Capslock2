@@ -1,10 +1,9 @@
-﻿#Requires AutoHotkey v2.0.33+
+#Requires AutoHotkey v2.0.33+
 #Warn All, StdOut
 #Include ..\lib\harness.ahk
 #Include ..\..\lib\core\result.ahk
 #Include ..\..\lib\core\reporter.ahk
 #Include ..\..\lib\core\schema.ahk
-#Include ..\..\lib\core\migrate.ahk
 #Include ..\..\lib\core\paths.ahk
 #Include ..\..\lib\services\config_store.ahk
 #Include ..\lib\assert.ahk

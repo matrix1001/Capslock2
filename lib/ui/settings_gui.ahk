@@ -1,11 +1,15 @@
-; Settings view. Reads/applies through SettingsModel; never touches Engine.
+; Settings view. Reads/applies through SettingsModel; never touches App.
 class SettingsGui {
     static _current := ""
+    static _lastPos := ""
 
     _model := ""
     _commands := ""
     _reporter := ""
     _input := ""
+    _tasks := ""
+    _hotkeys := ""
+    _ai := ""
     _gui := ""
     _tab := ""
     _statusText := ""
@@ -15,8 +19,29 @@ class SettingsGui {
     _openedContent := ""
     _managedRows := []
     _managedList := ""
+    _aiControls := ""
+    _aiRows := []
+    _aiList := ""
+    _aiHistoryLabel := ""
+    _aiTestRequest := ""
+    _aiTestButton := ""
+    _aiTestModel := ""
+    _aiTestDeadline := 0
+    _picking := false
+    _pickOverlay := ""
+    _pickHint := ""
+    _pickMode := ""
+    _pickOverlayShow := ""
+    _pickHintShow := ""
+    _pickDetail := ""
+    _pickBorders := []
+    _pickFrameShown := false
+    _pickHoverRoot := 0
+    _pickHoverRect := ""
+    _pickHoverBox := ""
+    _pickScale := 1
 
-    static Open(model, commands, reporter, input := "") {
+    static Open(model, commands, reporter, input := "", tasks := "", hotkeys := "", ai := "") {
         if IsObject(SettingsGui._current) {
             try {
                 hwnd := SettingsGui._current._gui.Hwnd
@@ -26,7 +51,7 @@ class SettingsGui {
                 }
             }
         }
-        inst := SettingsGui(model, commands, reporter, input)
+        inst := SettingsGui(model, commands, reporter, input, tasks, hotkeys, ai)
         SettingsGui._current := inst
         inst.Show()
     }
@@ -106,22 +131,27 @@ class SettingsGui {
         return (index >= 1 and index <= values.Length) ? values[index] : ""
     }
 
-    __New(model, commands, reporter, input := "") {
+    __New(model, commands, reporter, input := "", tasks := "", hotkeys := "", ai := "") {
         this._model := model
         this._commands := commands
         this._reporter := reporter
         this._input := input
+        this._tasks := tasks
+        this._hotkeys := hotkeys
+        this._ai := ai
     }
 
-    Show() {
+    Show(hidden := false) {
         this._gui := Gui(, Strings.T("Capslock2 设置"))
-        this._gui.SetFont("s10", "Segoe UI")
-        this._tab := this._gui.Add("Tab3", "x10 y10 w580 h400", [Strings.T("基础"), Strings.T("键位"), Strings.T("窗口"), Strings.T("后台托管"), Strings.T("翻译")])
+        this._gui.BackColor := "c" . UiTheme.Bg
+        this._gui.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
+        this._tab := this._gui.Add("Tab3", "x10 y10 w580 h400", [Strings.T("基础"), Strings.T("键位"), Strings.T("窗口"), Strings.T("后台托管"), Strings.T("翻译"), "AI"])
         this._BuildBasic()
         this._BuildKeymap()
         this._BuildSwitch()
         this._BuildManaged()
         this._BuildTrans()
+        this._BuildAi()
         this._tab.UseTab()
         this._openedContent := this._ConfigText()
 
@@ -130,14 +160,49 @@ class SettingsGui {
         this._gui.Add("Button", "x190 y420 w100", Strings.T("重载")).OnEvent("Click", (*) => this._ReloadFromDisk())
         this._gui.Add("Button", "x300 y420 w70", Strings.T("导出...")).OnEvent("Click", (*) => this._Export())
         this._gui.Add("Button", "x380 y420 w70", Strings.T("导入...")).OnEvent("Click", (*) => this._Import())
-        this._statusText := this._gui.Add("Edit", "x10 y452 w580 h34 ReadOnly VScroll cC06060", "")
+        this._statusText := this._gui.Add("Edit", "x10 y452 w580 h34 ReadOnly VScroll c" . UiTheme.TextError, "")
         this._gui.OnEvent("Close", this._OnClose.Bind(this))
-        this._gui.Show("w600 h500")
+        this._gui.OnEvent("Escape", (*) => this._RequestClose())
+        UiDark.Apply(this._gui)
+        if hidden {
+            this._gui.Show("w600 h500 Hide")
+            UiDark.AfterShow(this._gui)
+            return
+        }
+        this._ShowWindow()
+    }
+
+    ; Open at the position last used in this session, otherwise centred on the
+    ; monitor under the pointer. x/y are physical screen pixels; 600x500 are
+    ; logical sizes that Gui scales with the DPI.
+    _ShowWindow(x := "", y := "") {
+        scale := A_ScreenDPI / 96
+        physicalW := Round(600 * scale)
+        physicalH := Round(500 * scale)
+        if (x = "" or y = "") {
+            if IsObject(SettingsGui._lastPos) {
+                x := SettingsGui._lastPos.X
+                y := SettingsGui._lastPos.Y
+            } else {
+                UiPlacement.Cursor(&cursorX, &cursorY)
+                mon := UiPlacement.MonitorAt(cursorX, cursorY)
+                MonitorGetWorkArea(mon, &left, &top, &right, &bottom)
+                x := left + (right - left - physicalW) // 2
+                y := top + (bottom - top - physicalH) // 2
+            }
+        }
+        mon := UiPlacement.MonitorAt(x + physicalW // 2, y + physicalH // 2)
+        MonitorGetWorkArea(mon, &left, &top, &right, &bottom)
+        x := Max(left, Min(x, right - physicalW))
+        y := Max(top, Min(y, bottom - physicalH))
+        this._gui.Show(Format("x{} y{} w600 h500", x, y))
+        UiDark.AfterShow(this._gui)
     }
 
     _RequestClose() {
+        this._PickCleanup()
         if (this._dirty) {
-            if (MsgBox(Strings.T("有未保存的修改，确定放弃？"), Strings.T("Capslock2 设置"), "YesNo") != "Yes")
+            if not UiDialog.Confirm(Strings.T("有未保存的修改，确定放弃？"), Strings.T("Capslock2 设置"), this._gui.Hwnd)
                 return
         }
         this._Destroy()
@@ -146,8 +211,9 @@ class SettingsGui {
     _OnClose(*) {
         if (this._closing)
             return 0
+        this._PickCleanup()
         if (this._dirty) {
-            if (MsgBox(Strings.T("有未保存的修改，确定放弃？"), Strings.T("Capslock2 设置"), "YesNo") != "Yes")
+            if not UiDialog.Confirm(Strings.T("有未保存的修改，确定放弃？"), Strings.T("Capslock2 设置"), this._gui.Hwnd)
                 return 1
         }
         this._Destroy()
@@ -156,18 +222,42 @@ class SettingsGui {
 
     _Destroy() {
         this._closing := true
+        this._CancelAiTest()
+        this._PickCleanup()
+        if IsObject(this._input)
+            try this._input.CancelCapture()
+        if IsObject(this._gui) {
+            try {
+                WinGetPos(&x, &y, , , "ahk_id " . this._gui.Hwnd)
+                if (x > -30000 and y > -30000)
+                    SettingsGui._lastPos := {X: x, Y: y}
+            } catch {
+            }
+        }
         try this._gui.Destroy()
-        SettingsGui._current := ""
+        if (SettingsGui._current = this)
+            SettingsGui._current := ""
     }
 
     _ReloadFromDisk() {
         if (this._dirty) {
-            if (MsgBox(Strings.T("重载会丢弃未保存的修改，继续？"), Strings.T("Capslock2 设置"), "YesNo") != "Yes")
+            if not UiDialog.Confirm(Strings.T("重载会丢弃未保存的修改，继续？"), Strings.T("Capslock2 设置"), this._gui.Hwnd)
                 return
         }
+        if IsObject(this._input)
+            try this._input.CancelCapture()
+        WinGetPos(&x, &y, , , "ahk_id " . this._gui.Hwnd)
+        if (x > -30000 and y > -30000)
+            SettingsGui._lastPos := {X: x, Y: y}
         this._commands["reload"].Call()
+        ; Rebuild from the reloaded config and show the replacement at the same
+        ; position before destroying the old window, so the values and strings
+        ; refresh without a close/reopen flash.
+        replacement := SettingsGui(this._model.CloneWith(this._model.Config()), this._commands, this._reporter, this._input, this._tasks, this._hotkeys, this._ai)
+        replacement.Show(true)
+        SettingsGui._current := replacement
+        replacement._ShowWindow()
         this._Destroy()
-        this._commands["settings"].Call()
     }
 
     _MarkDirty() {
@@ -286,7 +376,7 @@ class SettingsGui {
         levelDDL.Choose(values["MsgLevel"] + 1)
         levelDDL.OnEvent("Change", (*) => this._MarkDirty())
         y += 28
-        this._gui.Add("Text", "x20 y" . y . " w540 c707070", Strings.T("管理员修改需重启；其他设置在保存后生效。"))
+        this._gui.Add("Text", "x20 y" . y . " w540 c" . UiTheme.TextMuted, Strings.T("管理员修改需重启；其他设置在保存后生效。"))
 
         this._basic := {Checkboxes: checkboxes, Python: pyEdit, PythonTimeout: pyTimeout, Proxy: proxyDDL, Short: shortDDL, Level: levelDDL, DoubleTap: doubleTap, Language: languageDDL, Panic: panicDDL, ShortValues: shortValues, ShortLabels: shortLabels}
     }
@@ -310,16 +400,18 @@ class SettingsGui {
         this._keymapPending := Map()
         this._keymapLayer := "Keymap"
 
-        this._gui.Add("Text", "x20 y14 w60", Strings.T("键位层："))
-        this._layerDDL := this._gui.Add("DropDownList", "x80 y10 w175", layers)
+        ; Keep this row below the tab header, like the other pages. At y8 the
+        ; controls sat behind the Tab3 header and their edges showed through.
+        this._gui.Add("Text", "x20 y40 w60", Strings.T("键位层："))
+        this._layerDDL := this._gui.Add("DropDownList", "x80 y36 w175", layers)
         this._layerDDL.Choose(1)
         this._layerDDL.OnEvent("Change", (*) => this._OnLayerChange(SettingsGui.LayerName(this._layerDDL)))
-        this._gui.Add("Button", "x260 y8 w75", Strings.T("新建")).OnEvent("Click", (*) => this._NewLayer())
-        this._gui.Add("Button", "x340 y8 w90", Strings.T("从窗口")).OnEvent("Click", (*) => this._NewLayerFromWindow())
-        this._gui.Add("Button", "x435 y8 w65", Strings.T("重命名")).OnEvent("Click", (*) => this._RenameLayer())
-        this._gui.Add("Button", "x505 y8 w60", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteLayer())
+        this._gui.Add("Button", "x260 y36 w75", Strings.T("新建")).OnEvent("Click", (*) => this._NewLayer())
+        this._gui.Add("Button", "x340 y36 w90", Strings.T("从窗口")).OnEvent("Click", (*) => this._NewLayerFromWindow())
+        this._gui.Add("Button", "x435 y36 w65", Strings.T("重命名")).OnEvent("Click", (*) => this._RenameLayer())
+        this._gui.Add("Button", "x505 y36 w60", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteLayer())
 
-        this._keymapList := this._gui.Add("ListView", "x20 y40 w560 h320 -Multi Grid", [Strings.T("按键"), Strings.T("功能")])
+        this._keymapList := this._gui.Add("ListView", "x20 y68 w560 h292 -Multi Grid", [Strings.T("按键"), Strings.T("功能")])
         this._keymapList.ModifyCol(1, 120)
         this._keymapList.ModifyCol(2, 420)
         this._FillKeymap("Keymap")
@@ -362,26 +454,14 @@ class SettingsGui {
     }
 
     _NewLayer() {
-        ib := InputBox(Strings.T("段名，例如 Keymap_code（进程名，不带 .exe）："), Strings.T("新建键位层"), "w470 h150", "Keymap_")
-        if (ib.Result != "OK")
+        ib := UiDialog.Input(Strings.T("段名，例如 Keymap_code（进程名，不带 .exe）："), Strings.T("新建键位层"), "Keymap_", this._gui.Hwnd)
+        if not ib.Ok
             return
         this._AddLayer(Trim(ib.Value))
     }
 
     _NewLayerFromWindow() {
-        hwnd := this._PickWindowTarget()
-        if not hwnd
-            return
-        try exe := WinGetProcessName(hwnd)
-        catch
-            return
-        if (exe = "")
-            return
-        ; Use the same naming rule as the runtime layer resolver. Sanitizing
-        ; here (e.g. replacing '+' with '_') produced a section the runtime
-        ; could never match for names like notepad++.exe.
-        process := LayerResolver.ForExe(exe)
-        this._AddLayer("Keymap_" . process)
+        this._BeginPick("layer")
     }
 
     _AddLayer(layer) {
@@ -425,8 +505,8 @@ class SettingsGui {
             this._Status(Strings.T("基础层不能重命名"))
             return
         }
-        ib := InputBox(Format(Strings.T("为 {} 输入新的段名："), old), Strings.T("重命名键位层"), "w470 h140", old)
-        if (ib.Result != "OK")
+        ib := UiDialog.Input(Format(Strings.T("为 {} 输入新的段名："), old), Strings.T("重命名键位层"), old, this._gui.Hwnd)
+        if not ib.Ok
             return
         newName := Trim(ib.Value)
         if (newName = old)
@@ -463,7 +543,7 @@ class SettingsGui {
             this._Status(Strings.T("基础层不能删除"))
             return
         }
-        if (MsgBox(Format(Strings.T("删除层 {}？"), layer), "Capslock2", "YesNo") != "Yes")
+        if not UiDialog.Confirm(Format(Strings.T("删除层 {}？"), layer), "Capslock2", this._gui.Hwnd)
             return
         this._keymapPending.Delete(layer)
         this._layerSet.Delete(layer)
@@ -523,7 +603,7 @@ class SettingsGui {
     }
 
     _KeymapDialog(key, value, onSave) {
-        KeymapDialog.Open(this._model, this._input, this._keymapLayer, key, value, onSave)
+        KeymapDialog.Open(this._model, this._input, this._keymapLayer, key, value, onSave, this._gui.Hwnd)
     }
 
     ; === Switch ===
@@ -541,38 +621,319 @@ class SettingsGui {
     }
 
     _PickWindow() {
-        hwnd := this._PickWindowTarget()
-        if not hwnd
-            return
-        exe := WinGetProcessName(hwnd)
-        path := WinGetProcessPath(hwnd)
-        cls := WinGetClass(hwnd)
-        name := Format("{:T}", StrReplace(StrLower(exe), ".exe", ""))
-        match := path . " ahk_exe " . exe . " ahk_class " . cls
-        this._SwitchDialog(name, match, WinGetTitle(hwnd), (newName, newValue) => this._AppendSwitchRow(newName, newValue))
+        this._BeginPick("switch")
     }
 
-    ; Hides the settings window and waits for a click, Esc/right-click, or a
-    ; 15s timeout. Returns 0 when the user changes their mind.
-    _PickWindowTarget() {
-        this._gui.Hide()
-        Sleep(120)
-        target := 0
-        deadline := A_TickCount + 15000
-        while (A_TickCount < deadline) {
-            if GetKeyState("Esc", "P") or GetKeyState("RButton", "P")
-                break
-            if GetKeyState("LButton", "P") {
-                MouseGetPos(, , &hwnd)
-                target := hwnd
-                break
-            }
-            Sleep(30)
+    _BeginPick(mode) {
+        if this._picking or not IsObject(this._hotkeys) or not IsObject(this._gui)
+            return
+        this._pickMode := mode
+        scale := A_ScreenDPI / 96
+        this._pickScale := scale
+        ; A click-through dim overlay over the whole virtual screen. The
+        ; settings window stays visible; the click is captured by a temporary
+        ; mouse hotkey so it never reaches the target window.
+        vx := SysGet(76), vy := SysGet(77), vw := SysGet(78), vh := SysGet(79)
+        WinGetPos(&ownerX, &ownerY, &ownerW, &ownerH, "ahk_id " . this._gui.Hwnd)
+        mon := UiPlacement.MonitorAt(ownerX + ownerW // 2, ownerY + ownerH // 2)
+        MonitorGet(mon, &monLeft, &monTop, &monRight, &monBottom)
+        hintW := Max(Round(260 * scale), Min(monRight - monLeft - Round(40 * scale), Round(420 * scale)))
+        hintH := Round(64 * scale)
+        hintX := monLeft + (monRight - monLeft - hintW) // 2
+        hintY := monTop + Round(48 * scale)
+        overlay := Gui(, "Capslock2 Window Picker")
+        ; WS_EX_NOACTIVATE | WS_EX_TRANSPARENT: no focus, clicks pass through.
+        overlay.Opt("+AlwaysOnTop +ToolWindow -SysMenu -Caption -DPIScale +E0x08000020")
+        overlay.BackColor := "c000000"
+        overlay.MarginX := 0
+        overlay.MarginY := 0
+        this._pickOverlayShow := Format("NoActivate x{} y{} w{} h{}", vx, vy, vw, vh)
+        overlay.Show(this._pickOverlayShow)
+        WinSetTransparent(120, overlay.Hwnd)
+        ; The hint is a second click-through window so the dimming alpha does
+        ; not also dim the instruction text.
+        hint := Gui(, "Capslock2 Window Picker Hint")
+        hint.Opt("+AlwaysOnTop +ToolWindow -SysMenu -Caption -DPIScale +E0x08000020")
+        hint.BackColor := "c" . UiTheme.Bg
+        hint.MarginX := 0
+        hint.MarginY := 0
+        hint.SetFont("s11 c" . UiTheme.TextPrimary, UiTheme.Font)
+        hint.Add("Text", Format("x0 y{} w{} h{} Center +0x200", Round(8 * scale), hintW, Round(28 * scale)), Strings.T("点击要选择的窗口 · Esc / 右键取消"))
+        hint.SetFont("s8 c" . UiTheme.TextMuted, UiTheme.Font)
+        this._pickDetail := hint.Add("Text", Format("x{} y{} w{} h{} Center +0x200 +0x80", Round(8 * scale), Round(36 * scale), hintW - Round(16 * scale), Round(22 * scale)), "")
+        this._pickHintShow := Format("NoActivate x{} y{} w{} h{}", hintX, hintY, hintW, hintH)
+        hint.Show(this._pickHintShow)
+        WinSetRegion("0-0 w" . hintW . " h" . hintH . " r" . Round(UiTheme.Radius * scale) . "-" . Round(UiTheme.Radius * scale), hint.Hwnd)
+        this._pickOverlay := overlay
+        this._pickHint := hint
+        ; Four thin click-through windows draw the hover frame around the
+        ; window that a click would select.
+        this._pickBorders := []
+        loop 4 {
+            border := Gui()
+            border.Opt("+AlwaysOnTop +ToolWindow -SysMenu -Caption -DPIScale +E0x08000020")
+            border.BackColor := "c" . UiTheme.Accent
+            border.Show("NoActivate x0 y0 w1 h1 Hide")
+            this._pickBorders.Push(border)
         }
-        this._gui.Show()
-        if (target = 0)
-            this._Status(Strings.T("已取消选择窗口（Esc、右键或超时）"))
-        return target
+        this._pickFrameShown := false
+        this._pickHoverRoot := 0
+        this._pickHoverRect := ""
+        this._pickHoverBox := ""
+        this._picking := true
+        this._hotkeys.TempBind("LButton", this._OnPickClick.Bind(this))
+        this._hotkeys.TempBind("RButton", this._PickCancel.Bind(this))
+        this._hotkeys.TempBind("$Esc", this._PickCancel.Bind(this))
+        if IsObject(this._tasks) {
+            this._tasks.Every("settings.pick.hover", 40, this._OnPickHover.Bind(this))
+            this._OnPickHover()
+        }
+    }
+
+    _OnPickClick(*) {
+        if not this._picking
+            return
+        UiPlacement.Cursor(&cursorX, &cursorY)
+        root := this._PickRootAt(cursorX, cursorY)
+        if this._IsPickChrome(root) {
+            ; Safety net for systems where WindowFromPoint still reports our
+            ; click-through chrome: hide it for the query, then put it back.
+            this._PickToggle(false)
+            root := this._PickRootAt(cursorX, cursorY)
+            if this._picking
+                this._PickToggle(true)
+        }
+        if not root {
+            this._Status(Strings.T("请选择一个应用窗口"))
+            return
+        }
+        if root = this._gui.Hwnd {
+            this._Status(Strings.T("请选择一个应用窗口"))
+            return
+        }
+        cls := WinGetClass(root)
+        if (cls = "Progman" or cls = "WorkerW") {
+            this._Status(Strings.T("请选择一个应用窗口"))
+            return
+        }
+        mode := this._pickMode
+        this._PickCleanup()
+        if (mode = "layer")
+            this._NewLayerFromRoot(root)
+        else
+            this._OpenSwitchDialogFor(root)
+    }
+
+    _IsPickChrome(root) {
+        if not root
+            return false
+        if (IsObject(this._pickOverlay) and root = this._pickOverlay.Hwnd)
+            return true
+        if (IsObject(this._pickHint) and root = this._pickHint.Hwnd)
+            return true
+        for border in this._pickBorders {
+            if (root = border.Hwnd)
+                return true
+        }
+        return false
+    }
+
+    _OnPickHover(*) {
+        if not this._picking
+            return
+        try {
+            UiPlacement.Cursor(&cursorX, &cursorY)
+            root := this._PickRootAt(cursorX, cursorY)
+            if this._IsPickChrome(root)
+                return
+            this._PickSetHoverTarget(root)
+        } catch {
+            this._PickHideFrame()
+            if IsObject(this._pickDetail)
+                this._pickDetail.Value := ""
+        }
+    }
+
+    _PickSetHoverTarget(root) {
+        valid := root != 0 and root != this._gui.Hwnd
+        if valid {
+            cls := WinGetClass(root)
+            if (cls = "Progman" or cls = "WorkerW")
+                valid := false
+        }
+        if valid {
+            WinGetPos(&x, &y, &w, &h, "ahk_id " . root)
+            if (w <= 0 or h <= 0 or x <= -30000 or y <= -30000)
+                valid := false
+        }
+        if valid {
+            cover := this._PickVisibleBounds(root)
+            if (cover.W <= 0 or cover.H <= 0)
+                valid := false
+        }
+        if not valid {
+            this._PickHideFrame()
+            if IsObject(this._pickDetail)
+                this._pickDetail.Value := ""
+            return
+        }
+        key := root . ":" . cover.X . "," . cover.Y . "," . cover.W . "," . cover.H
+        if (key = this._pickHoverRect)
+            return
+        this._pickHoverRoot := root
+        this._pickHoverRect := key
+        this._pickHoverBox := cover
+        this._DrawPickFrame(cover)
+        try {
+            exe := WinGetProcessName(root)
+            title := WinGetTitle(root)
+        } catch {
+            exe := "", title := ""
+        }
+        if (StrLen(title) > 40)
+            title := SubStr(title, 1, 40) . "…"
+        detail := title
+        if (exe != "")
+            detail := (detail = "" ? "" : detail . " · ") . exe
+        if IsObject(this._pickDetail)
+            this._pickDetail.Value := detail
+    }
+
+    ; DWM's extended frame bounds exclude the invisible resize border, so the
+    ; frame hugs what the user actually sees. Fall back to WinGetPos on failure.
+    _PickVisibleBounds(root) {
+        rect := Buffer(16, 0)
+        hr := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", root, "UInt", 9, "Ptr", rect, "UInt", 16, "Int")
+        left := NumGet(rect, 0, "Int")
+        top := NumGet(rect, 4, "Int")
+        right := NumGet(rect, 8, "Int")
+        bottom := NumGet(rect, 12, "Int")
+        if (hr = 0 and right > left and bottom > top)
+            return {X: left, Y: top, W: right - left, H: bottom - top}
+        WinGetPos(&x, &y, &w, &h, "ahk_id " . root)
+        return {X: x, Y: y, W: w, H: h}
+    }
+
+    _DrawPickFrame(cover) {
+        t := Max(2, Round(3 * this._pickScale))
+        x := cover.X, y := cover.Y, w := cover.W, h := cover.H
+        bounds := [
+            [x - t, y - t, w + 2 * t, t],
+            [x - t, y + h, w + 2 * t, t],
+            [x - t, y, t, h],
+            [x + w, y, t, h]
+        ]
+        for index, border in this._pickBorders {
+            if (index > bounds.Length)
+                break
+            r := bounds[index]
+            border.Show(Format("NoActivate x{} y{} w{} h{}", r[1], r[2], r[3], r[4]))
+        }
+        this._pickFrameShown := true
+    }
+
+    _PickHideFrame() {
+        if this._pickFrameShown {
+            for border in this._pickBorders {
+                try border.Hide()
+            }
+        }
+        this._pickFrameShown := false
+        this._pickHoverRoot := 0
+        this._pickHoverRect := ""
+        this._pickHoverBox := ""
+    }
+
+    _OpenSwitchDialogFor(root) {
+        exe := WinGetProcessName(root)
+        path := WinGetProcessPath(root)
+        cls := WinGetClass(root)
+        name := Format("{:T}", StrReplace(StrLower(exe), ".exe", ""))
+        match := path . " ahk_exe " . exe . " ahk_class " . cls
+        this._SwitchDialog(name, match, WinGetTitle(root), (newName, newValue) => this._AppendSwitchRow(newName, newValue))
+    }
+
+    _NewLayerFromRoot(root) {
+        try exe := WinGetProcessName(root)
+        catch
+            return
+        if (exe = "")
+            return
+        ; Use the same naming rule as the runtime layer resolver. Sanitizing
+        ; here (e.g. replacing '+' with '_') produced a section the runtime
+        ; could never match for names like notepad++.exe.
+        process := LayerResolver.ForExe(exe)
+        this._AddLayer("Keymap_" . process)
+    }
+
+    _PickRootAt(x, y) {
+        pt := (y << 32) | (x & 0xFFFFFFFF)
+        under := DllCall("WindowFromPoint", "Int64", pt, "Ptr")
+        return under ? DllCall("GetAncestor", "Ptr", under, "UInt", 2, "Ptr") : 0
+    }
+
+    _PickToggle(show) {
+        if IsObject(this._pickOverlay) {
+            if show {
+                try this._pickOverlay.Show(this._pickOverlayShow)
+            } else {
+                try this._pickOverlay.Hide()
+            }
+        }
+        if IsObject(this._pickHint) {
+            if show {
+                try this._pickHint.Show(this._pickHintShow)
+            } else {
+                try this._pickHint.Hide()
+            }
+        }
+        if show {
+            if (this._pickFrameShown and IsObject(this._pickHoverBox))
+                this._DrawPickFrame(this._pickHoverBox)
+        } else {
+            for border in this._pickBorders {
+                try border.Hide()
+            }
+        }
+    }
+
+    _PickCancel(*) {
+        if not this._picking
+            return
+        this._PickCleanup()
+        this._Status(Strings.T("已取消选择窗口"))
+    }
+
+    _PickCleanup() {
+        this._picking := false
+        if IsObject(this._tasks)
+            this._tasks.Cancel("settings.pick.hover")
+        this._pickMode := ""
+        this._pickOverlayShow := ""
+        this._pickHintShow := ""
+        this._PickHideFrame()
+        if IsObject(this._hotkeys) {
+            this._hotkeys.TempUnbind("LButton")
+            this._hotkeys.TempUnbind("RButton")
+            this._hotkeys.TempUnbind("$Esc")
+        }
+        if IsObject(this._pickOverlay) {
+            try this._pickOverlay.Destroy()
+            this._pickOverlay := ""
+        }
+        if IsObject(this._pickHint) {
+            try this._pickHint.Destroy()
+            this._pickHint := ""
+        }
+        for border in this._pickBorders {
+            try border.Destroy()
+        }
+        this._pickBorders := []
+        this._pickDetail := ""
+        this._pickHoverRoot := 0
+        this._pickHoverRect := ""
+        this._pickHoverBox := ""
+        this._pickFrameShown := false
     }
 
     _EditSwitch() {
@@ -604,12 +965,33 @@ class SettingsGui {
         row := this._switchList.GetNext()
         if (row = 0)
             return
-        this._model.TestSwitch(this._switchList.GetText(row, 2))
+        name := this._switchList.GetText(row, 1)
+        match := this._switchList.GetText(row, 2)
+        if (Trim(match) = "") {
+            this._Status(Format(Strings.T("窗口匹配不能为空：{}"), name))
+            return
+        }
+        this._model.TestSwitch(match)
+    }
+
+    _OwnedDialog(title) {
+        dialog := Gui("+Owner" . this._gui.Hwnd, title)
+        dialog.BackColor := "c" . UiTheme.Bg
+        return dialog
+    }
+
+    ; Show a dialog centred on the settings window. Width/height stay logical
+    ; (the dialog keeps Gui DPIScale); x/y are physical screen coordinates.
+    _ShowOwned(dialog, logicalW, logicalH) {
+        placed := UiPlacement.OwnerCenter(this._gui.Hwnd, logicalW, logicalH)
+        UiDark.Apply(dialog)
+        dialog.Show("x" . placed.X . " y" . placed.Y . " w" . logicalW . " h" . logicalH)
+        UiDark.AfterShow(dialog)
     }
 
     _SwitchDialog(name, match, title, onSave) {
-        dialog := Gui(, Strings.T("编辑窗口条目"))
-        dialog.SetFont("s9", "Segoe UI")
+        dialog := this._OwnedDialog(Strings.T("编辑窗口条目"))
+        dialog.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
         y := 10
         if (title != "") {
             dialog.Add("Text", "x10 y" . y . " w610", Strings.T("窗口：") . title)
@@ -622,9 +1004,11 @@ class SettingsGui {
         matchEdit := dialog.Add("Edit", "x70 y" . (y - 2) . " w560 h48 Multi")
         matchEdit.Value := match
         y += 56
-        dialog.Add("Button", "x260 y" . y . " w70", Strings.T("确定")).OnEvent("Click", (*) => (onSave(nameEdit.Value, matchEdit.Value), dialog.Destroy()))
+        dialog.Add("Button", "x260 y" . y . " w70 Default", Strings.T("确定")).OnEvent("Click", (*) => (onSave(nameEdit.Value, matchEdit.Value), dialog.Destroy()))
         dialog.Add("Button", "x340 y" . y . " w70", Strings.T("取消")).OnEvent("Click", (*) => dialog.Destroy())
-        dialog.Show("w640 h" . (y + 35))
+        dialog.OnEvent("Escape", (*) => dialog.Destroy())
+        this._ShowOwned(dialog, 640, y + 35)
+        nameEdit.Focus()
     }
 
     ; === Managed ===
@@ -674,8 +1058,8 @@ class SettingsGui {
 
     _ManagedDialog(index) {
         row := index > 0 ? this._managedRows[index].Clone() : ["", "process", "", "", "", "", "", ""]
-        dialog := Gui(, index > 0 ? Strings.T("编辑后台托管条目") : Strings.T("添加后台托管条目"))
-        dialog.SetFont("s9", "Segoe UI")
+        dialog := this._OwnedDialog(index > 0 ? Strings.T("编辑后台托管条目") : Strings.T("添加后台托管条目"))
+        dialog.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
         y := 12
         dialog.Add("Text", "x10 y" . y . " w70", Strings.T("名称："))
         nameEdit := dialog.Add("Edit", "x90 y" . (y - 2) . " w500", row[1])
@@ -709,12 +1093,15 @@ class SettingsGui {
         dialog.Add("Text", "x10 y" . y . " w70", Strings.T("打开界面："))
         openEdit := dialog.Add("Edit", "x90 y" . (y - 2) . " w500", row[8])
         y += 32
-        dialog.Add("Button", "x250 y" . y . " w70", Strings.T("确定")).OnEvent("Click", (*) => this._SaveManagedDialog(dialog, index, [nameEdit.Value, kindValues[kindDDL.Value], processEdit.Value, taskEdit.Value, serviceEdit.Value, startEdit.Value, stopEdit.Value, openEdit.Value]))
+        status := dialog.Add("Edit", "x10 y" . (y + 32) . " w580 h32 ReadOnly VScroll c" . UiTheme.TextError, "")
+        dialog.Add("Button", "x250 y" . y . " w70 Default", Strings.T("确定")).OnEvent("Click", (*) => this._SaveManagedDialog(dialog, index, [nameEdit.Value, kindValues[kindDDL.Value], processEdit.Value, taskEdit.Value, serviceEdit.Value, startEdit.Value, stopEdit.Value, openEdit.Value], status))
         dialog.Add("Button", "x330 y" . y . " w70", Strings.T("取消")).OnEvent("Click", (*) => dialog.Destroy())
-        dialog.Show("w600 h" . (y + 45))
+        dialog.OnEvent("Escape", (*) => dialog.Destroy())
+        this._ShowOwned(dialog, 600, y + 76)
+        nameEdit.Focus()
     }
 
-    _SaveManagedDialog(dialog, index, candidate) {
+    _SaveManagedDialog(dialog, index, candidate, status) {
         test := []
         for row in this._managedRows
             test.Push(row.Clone())
@@ -724,7 +1111,7 @@ class SettingsGui {
             test.Push(candidate)
         errors := this._model.ValidateManaged(test)
         if (errors.Length > 0) {
-            MsgBox(errors[1], Strings.T("后台托管条目"), "Icon!")
+            status.Value := errors[1]
             return
         }
         this._managedRows := test
@@ -758,13 +1145,397 @@ class SettingsGui {
         this._transControls := {Source: srcEdit, Target: dstEdit, KeyEdit: keyEdit, Cache: cacheEdit}
     }
 
+    ; === AI ===
+    _BuildAi() {
+        this._tab.UseTab(6)
+        values := this._model.Ai()
+        this._aiRows := this._model.AiRows()
+        ; Keep the first row below the tab header, like the other pages.
+        y := 40
+
+        ; The tab page is hidden while the window is first themed, where the
+        ; implicit dark checkbox style is not picked up. Draw this one as a dark
+        ; box with a separate themed caption so it stays readable and consistent.
+        ; The empty-caption box needs width for its glyph; keep the caption
+        ; outside that box so the two controls never overlap.
+        enabled := this._gui.Add("CheckBox", "x20 y" . y . " w32", "")
+        enabled.Value := values["Enabled"] ? 1 : 0
+        enabled.OnEvent("Click", (*) => this._MarkDirty())
+        UiDark.ThemeCheckBox(enabled)
+        enabledText := this._gui.Add("Text", "x60 y" . y . " w500", Strings.T("启用 AI（选中文本会发送到下面配置的服务）"))
+        enabledText.OnEvent("Click", (*) => (enabled.Value := enabled.Value ? 0 : 1, this._MarkDirty()))
+
+        y += 32
+        this._gui.Add("Text", "x20 y" . y . " w70", "BaseUrl:")
+        baseEdit := this._gui.Add("Edit", "x95 y" . (y - 4) . " w300", values["BaseUrl"])
+        baseEdit.OnEvent("Change", (*) => this._MarkDirty())
+        this._gui.Add("Text", "x400 y" . y . " w50", Strings.T("模型："))
+        modelEdit := this._gui.Add("Edit", "x452 y" . (y - 4) . " w118", values["Model"])
+        modelEdit.OnEvent("Change", (*) => this._MarkDirty())
+
+        y += 30
+        this._gui.Add("Text", "x20 y" . y . " w70", "API Key:")
+        keyEdit := this._gui.Add("Edit", "x95 y" . (y - 4) . " w300", values["ApiKey"])
+        keyEdit.OnEvent("Change", (*) => this._MarkDirty())
+        this._gui.Add("Text", "x410 y" . y . " w150 c" . UiTheme.TextMuted, Strings.T("只保存在本机 INI"))
+
+        y += 30
+        this._gui.Add("Text", "x20 y" . y . " w48", Strings.T("超时："))
+        timeoutEdit := this._gui.Add("Edit", "x70 y" . (y - 4) . " w45", values["Timeout"])
+        timeoutEdit.OnEvent("Change", (*) => this._MarkDirty())
+        this._gui.Add("Text", "x120 y" . y . " w20", Strings.T("秒"))
+        this._gui.Add("Text", "x160 y" . y . " w70", Strings.T("最大输入："))
+        inputEdit := this._gui.Add("Edit", "x235 y" . (y - 4) . " w60", values["MaxInputChars"])
+        inputEdit.OnEvent("Change", (*) => this._MarkDirty())
+        this._gui.Add("Text", "x300 y" . y . " w30", Strings.T("字符"))
+        this._gui.Add("Text", "x345 y" . y . " w70", Strings.T("最大输出："))
+        tokensEdit := this._gui.Add("Edit", "x420 y" . (y - 4) . " w60", values["MaxTokens"])
+        tokensEdit.OnEvent("Change", (*) => this._MarkDirty())
+        this._gui.Add("Text", "x485 y" . y . " w40", "tokens")
+
+        y += 30
+        this._gui.Add("Text", "x20 y" . y . " w70", Strings.T("缓存条数："))
+        cacheEdit := this._gui.Add("Edit", "x95 y" . (y - 4) . " w50", values["CacheSize"])
+        cacheEdit.OnEvent("Change", (*) => this._MarkDirty())
+        this._gui.Add("Text", "x155 y" . y . " w100 c" . UiTheme.TextMuted, Strings.T("0 = 关闭"))
+        testBtn := this._gui.Add("Button", "x270 y" . (y - 4) . " w110", Strings.T("测试连接"))
+        testBtn.OnEvent("Click", (*) => this._AiTestConnection())
+        this._aiTestButton := testBtn
+        this._gui.Add("Button", "x390 y" . (y - 4) . " w100", Strings.T("清空缓存")).OnEvent("Click", (*) => this._ClearAiCache())
+
+        y += 30
+        historyCount := 0
+        if IsObject(this._ai) {
+            try historyCount := this._ai.PromptHistory().Length
+            catch {
+                historyCount := 0
+            }
+        }
+        this._aiHistoryLabel := this._gui.Add("Text", "x20 y" . y . " w180", Format(Strings.T("提示词历史：{} 条"), historyCount))
+        this._gui.Add("Button", "x210 y" . (y - 4) . " w140", Strings.T("清空提示词历史")).OnEvent("Click", (*) => this._ClearPromptHistory())
+        this._gui.Add("Text", "x370 y" . y . " w70", Strings.T("最多轮数："))
+        turnsEdit := this._gui.Add("Edit", "x442 y" . (y - 4) . " w42", values["MaxTurns"])
+        turnsEdit.OnEvent("Change", (*) => this._MarkDirty())
+        this._gui.Add("Text", "x490 y" . y . " w40 c" . UiTheme.TextMuted, "1-20")
+        y += 30
+        this._gui.Add("Text", "x20 y" . y . " w540", Strings.T("动作（收藏优先，其余按文件顺序显示在 Caps+S 菜单）："))
+        y += 22
+        listH := 80
+        this._aiList := this._gui.Add("ListView", "x20 y" . y . " w560 h" . listH . " -Multi Grid", [Strings.T("名称"), Strings.T("标签"), Strings.T("提示词")])
+        this._aiList.ModifyCol(1, 110)
+        this._aiList.ModifyCol(2, 90)
+        this._aiList.ModifyCol(3, 350)
+        this._FillAi()
+
+        y += listH + 8
+        this._gui.Add("Button", "x20 y" . y . " w70", Strings.T("添加")).OnEvent("Click", (*) => this._AiDialog(0))
+        this._gui.Add("Button", "x100 y" . y . " w70", Strings.T("编辑")).OnEvent("Click", (*) => this._AiDialog(this._SelectedAiIndex()))
+        this._gui.Add("Button", "x180 y" . y . " w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteAi())
+        this._gui.Add("Button", "x270 y" . y . " w60", Strings.T("上移")).OnEvent("Click", (*) => this._MoveAi(-1))
+        this._gui.Add("Button", "x340 y" . y . " w60", Strings.T("下移")).OnEvent("Click", (*) => this._MoveAi(1))
+
+        y += 32
+        this._gui.Add("Text", "x20 y" . y . " w560 c" . UiTheme.TextMuted, Strings.T("Caps+S 打开菜单，Caps+B 打开小助手；[Keymap] 里可改键。"))
+
+        this._aiControls := Map(
+            "Enabled", enabled, "BaseUrl", baseEdit, "Model", modelEdit, "ApiKey", keyEdit,
+            "Timeout", timeoutEdit, "MaxInputChars", inputEdit, "MaxTokens", tokensEdit, "MaxTurns", turnsEdit,
+            "CacheSize", cacheEdit
+        )
+    }
+
+    _FillAi() {
+        this._aiList.Delete()
+        for row in this._aiRows {
+            label := row[2]
+            if (label = "")
+                label := AiService.DefaultLabel(row[1])
+            promptText := row[4]
+            if (promptText = "")
+                promptText := AiService.DefaultPrompt(row[1])
+            preview := TextUtil.Truncate(StrReplace(promptText, "`n", " "), 60)
+            this._aiList.Add(, row[1], label, preview)
+        }
+    }
+
+    _AiRowsCopy() {
+        copy := []
+        for row in this._aiRows
+            copy.Push(row.Clone())
+        return copy
+    }
+
+    _SelectedAiIndex() {
+        return IsObject(this._aiList) ? this._aiList.GetNext() : 0
+    }
+
+    _DeleteAi() {
+        row := this._SelectedAiIndex()
+        if (row = 0)
+            return
+        this._aiRows.RemoveAt(row)
+        this._FillAi()
+        this._MarkDirty()
+    }
+
+    _MoveAi(delta) {
+        row := this._SelectedAiIndex()
+        target := row + delta
+        if (row = 0 or target < 1 or target > this._aiRows.Length)
+            return
+        item := this._aiRows[row]
+        this._aiRows[row] := this._aiRows[target]
+        this._aiRows[target] := item
+        this._FillAi()
+        this._aiList.Modify(target, "Select Focus")
+        this._MarkDirty()
+    }
+
+    _AiTestConnection() {
+        if not IsObject(this._ai) or not IsObject(this._tasks) or not IsObject(this._aiTestButton)
+            return
+        if IsObject(this._aiTestRequest)
+            return
+        timeoutRaw := Trim(this._aiControls["Timeout"].Value)
+        if not RegExMatch(timeoutRaw, "^\d+$") or Integer(timeoutRaw) < 5 or Integer(timeoutRaw) > 300 {
+            this._Status(Strings.T("AI 超时必须是 5-300 秒"))
+            return
+        }
+        timeoutMs := Integer(timeoutRaw) * 1000
+        started := this._ai.StartTest(
+            this._aiControls["BaseUrl"].Value,
+            this._aiControls["ApiKey"].Value,
+            this._aiControls["Model"].Value,
+            SettingsGui.ProxyMode(this._basic.Proxy),
+            timeoutMs
+        )
+        if not started.Ok {
+            this._Status(Strings.T("测试连接失败：") . started.Failure.Message)
+            return
+        }
+        if not IsObject(started.Value.Request) {
+            this._Status(Strings.T("测试连接失败：") . Strings.T("HTTP 不可用"))
+            return
+        }
+        this._aiTestRequest := started.Value.Request
+        this._aiTestModel := started.Value.Model
+        this._aiTestDeadline := A_TickCount + timeoutMs + 10000
+        this._aiTestButton.Enabled := false
+        if started.Value.PlainHttpWarning and IsObject(this._reporter)
+            this._reporter.Warn(Strings.T("BaseUrl 使用明文 HTTP，API Key 会以明文发送"), "ai")
+        this._Status(Strings.T("正在测试连接..."))
+        this._tasks.Every("settings.ai.test", 80, () => this._PollAiTest())
+    }
+
+    _PollAiTest() {
+        if not IsObject(this._aiTestRequest) {
+            if IsObject(this._tasks)
+                this._tasks.Cancel("settings.ai.test")
+            return
+        }
+        outcome := this._aiTestRequest.Poll()
+        if (outcome.State = "pending") {
+            if (A_TickCount < this._aiTestDeadline)
+                return
+            this._CancelAiTest()
+            this._Status(Strings.T("测试连接超时"))
+            return
+        }
+        this._aiTestRequest := ""
+        if IsObject(this._tasks)
+            this._tasks.Cancel("settings.ai.test")
+        if IsObject(this._aiTestButton)
+            this._aiTestButton.Enabled := true
+        if (outcome.State = "error") {
+            this._Status(Strings.T("测试连接失败：") . outcome.Failure.Message)
+            return
+        }
+        parsed := AiService.ParseTest(outcome.Text)
+        if not parsed.Ok {
+            this._Status(Strings.T("测试连接失败：") . parsed.Failure.Message)
+            return
+        }
+        this._Status(Format(Strings.T("测试连接成功（{}）"), this._aiTestModel))
+    }
+
+    _CancelAiTest() {
+        if IsObject(this._tasks)
+            this._tasks.Cancel("settings.ai.test")
+        if IsObject(this._aiTestRequest) {
+            try this._aiTestRequest.Abort()
+            this._aiTestRequest := ""
+        }
+        this._aiTestDeadline := 0
+        if IsObject(this._aiTestButton)
+            this._aiTestButton.Enabled := true
+    }
+
+    _ClearAiCache() {
+        if not IsObject(this._ai)
+            return
+        count := this._ai.ClearCache()
+        this._Status(Format(Strings.T("已清空 AI 缓存（{} 条）"), count))
+    }
+
+    _ClearPromptHistory() {
+        if not IsObject(this._ai)
+            return
+        cleared := this._ai.ClearPromptHistory()
+        if not cleared.Ok {
+            this._Status(Strings.T("清空失败：") . cleared.Failure.Message)
+            return
+        }
+        ; The history was written to the config file now; move the external-change
+        ; baseline so a later Save does not mistake our own write for a foreign edit.
+        this._openedContent := this._ConfigText()
+        if IsObject(this._aiHistoryLabel)
+            this._aiHistoryLabel.Value := Format(Strings.T("提示词历史：{} 条"), 0)
+        this._Status(Format(Strings.T("已清空 {} 条提示词历史"), cleared.Value))
+    }
+
+    _AiDialog(index) {
+        isNew := (index = 0)
+        row := isNew ? ["", "", 1, "", "", "", "", 0] : this._aiRows[index]
+        label := row[2]
+        if (label = "")
+            label := AiService.DefaultLabel(row[1])
+        promptText := row[4]
+        if (promptText = "")
+            promptText := AiService.DefaultPrompt(row[1])
+
+        dialog := this._OwnedDialog(Strings.T("AI 动作"))
+        dialog.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
+        y := 10
+        dialog.Add("Text", "x10 y" . y . " w60", Strings.T("名称："))
+        nameEdit := dialog.Add("Edit", "x80 y" . (y - 2) . " w540", row[1])
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w60", Strings.T("标签："))
+        labelEdit := dialog.Add("Edit", "x80 y" . (y - 2) . " w540", label)
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w60", Strings.T("提示词："))
+        promptEdit := dialog.Add("Edit", "x80 y" . (y - 2) . " w540 h100 Multi")
+        promptEdit.Value := promptText
+        y += 108
+        dialog.Add("Text", "x80 y" . y . " w540 c" . UiTheme.TextMuted,
+            Strings.T("提示词可使用 {{app}}、{{window}}、{{clipboard}}"))
+        y += 22
+        ; Same split-caption workaround as the AI page's Enable checkbox.
+        enabledBox := dialog.Add("CheckBox", "x80 y" . y . " w32", "")
+        enabledBox.Value := row[3] ? 1 : 0
+        UiDark.ThemeCheckBox(enabledBox)
+        enabledLabel := dialog.Add("Text", "x120 y" . y . " w160", Strings.T("出现在菜单里"))
+        enabledLabel.OnEvent("Click", (*) => enabledBox.Value := enabledBox.Value ? 0 : 1)
+        favoriteBox := dialog.Add("CheckBox", "x300 y" . y . " w32", "")
+        favoriteBox.Value := row[8] ? 1 : 0
+        UiDark.ThemeCheckBox(favoriteBox)
+        favoriteLabel := dialog.Add("Text", "x340 y" . y . " w220", Strings.T("置顶到菜单"))
+        favoriteLabel.OnEvent("Click", (*) => favoriteBox.Value := favoriteBox.Value ? 0 : 1)
+        y += 26
+        dialog.Add("Text", "x10 y" . y . " w190", Strings.T("模型（留空用全局）："))
+        modelEdit := dialog.Add("Edit", "x210 y" . (y - 2) . " w410", row[5])
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w260", Strings.T("最大输出（留空用全局）："))
+        maxTokensEdit := dialog.Add("Edit", "x290 y" . (y - 2) . " w90", row[6])
+        dialog.Add("Text", "x390 y" . y . " w100 c" . UiTheme.TextMuted, "64-8192")
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w260", Strings.T("温度（留空用默认）："))
+        temperatureEdit := dialog.Add("Edit", "x290 y" . (y - 2) . " w90", row[7])
+        dialog.Add("Text", "x390 y" . y . " w100 c" . UiTheme.TextMuted, "0-2")
+        y += 28
+        status := dialog.Add("Edit", "x10 y" . y . " w610 h32 ReadOnly c" . UiTheme.TextError, "")
+        y += 42
+        dialog.Add("Button", "x400 y" . y . " w70 Default", Strings.T("确定")).OnEvent("Click",
+            (*) => this._SaveAiDialog(dialog, index, [nameEdit.Value, labelEdit.Value, enabledBox.Value, promptEdit.Value,
+                modelEdit.Value, maxTokensEdit.Value, temperatureEdit.Value, favoriteBox.Value], status))
+        dialog.Add("Button", "x480 y" . y . " w70", Strings.T("取消")).OnEvent("Click", (*) => dialog.Destroy())
+        dialog.OnEvent("Escape", (*) => dialog.Destroy())
+        this._ShowOwned(dialog, 630, y + 30)
+        nameEdit.Focus()
+    }
+
+    _SaveAiDialog(dialog, index, candidate, status) {
+        id := Trim(candidate[1])
+        label := Trim(candidate[2])
+        promptText := Trim(candidate[4])
+        ; Store the empty value when the text still matches the localized
+        ; default, so switching the UI language keeps the built-in prompt.
+        if (label = AiService.DefaultLabel(id))
+            label := ""
+        if (promptText = AiService.DefaultPrompt(id))
+            promptText := ""
+        normalized := [
+            id, label, candidate[3], promptText,
+            Trim(candidate[5]), Trim(candidate[6]), Trim(candidate[7]), candidate[8]
+        ]
+
+        test := this._AiRowsCopy()
+        if (index > 0)
+            test[index] := normalized
+        else
+            test.Push(normalized)
+        errors := this._model.ValidateAi(test)
+        if (errors.Length > 0) {
+            status.Value := errors[1]
+            return
+        }
+        this._aiRows := test
+        this._FillAi()
+        this._MarkDirty()
+        dialog.Destroy()
+    }
+
+    _CollectAi() {
+        values := Map()
+        values["Enabled"] := this._aiControls["Enabled"].Value ? 1 : 0
+        values["BaseUrl"] := this._aiControls["BaseUrl"].Value
+        values["Model"] := this._aiControls["Model"].Value
+        values["ApiKey"] := this._aiControls["ApiKey"].Value
+        numeric := [
+            ["Timeout", Strings.T("AI 超时必须是 5-300 秒"), 5, 300],
+            ["MaxInputChars", Strings.T("AI 最大输入必须是 100-20000 字符"), 100, 20000],
+            ["MaxTokens", Strings.T("AI 最大输出必须是 64-8192 tokens"), 64, 8192],
+            ["MaxTurns", Strings.T("AI 最多轮数必须是 1-20"), 1, 20],
+            ["CacheSize", Strings.T("AI 缓存条数必须是 0-200"), 0, 200]
+        ]
+        for item in numeric {
+            raw := Trim(this._aiControls[item[1]].Value)
+            if not RegExMatch(raw, "^\d+$")
+                return {Ok: false, Message: item[2]}
+            parsedInt := Integer(raw)
+            if (parsedInt < item[3] or parsedInt > item[4])
+                return {Ok: false, Message: item[2]}
+            values[item[1]] := parsedInt
+        }
+        rows := this._AiRowsCopy()
+        ; First enable seeds the default actions so Caps+S works immediately.
+        if (values["Enabled"] = 1 and rows.Length = 0)
+            rows := this._model.DefaultAiRows()
+        return {Ok: true, Message: "", Value: values, Rows: rows}
+    }
+
     ; === Save / import / export ===
     _OnSave(*) {
         oldLanguage := this._model.Config().Get("Basic", "Language")
         if (this._HasExternalChange()) {
-            if (MsgBox(Strings.T("Settings.ini 在窗口打开后已被外部修改。") . "`n`n" . Strings.T("要用本窗口的值覆盖它吗？"), Strings.T("Capslock2 设置"), "YesNo") != "Yes") {
+            if not UiDialog.Confirm(Strings.T("Settings.ini 在窗口打开后已被外部修改。") . "`n`n" . Strings.T("要用本窗口的值覆盖它吗？"), Strings.T("Capslock2 设置"), this._gui.Hwnd) {
                 this._Status(Strings.T("保存已取消：请重载或重开窗口读取外部修改"))
                 return
+            }
+        }
+        ; AI is opt-in and sends the selection to a third-party service, so the
+        ; first switch-on is confirmed explicitly.
+        if (this._aiControls["Enabled"].Value and this._model.Config().Get("AI", "Enabled") = 0) {
+            message := Strings.T("启用后，选中的文本会通过 HTTPS 发送到 BaseUrl 指向的服务。确定启用 AI 吗？")
+            if not UiDialog.Confirm(message, Strings.T("Capslock2 设置"), this._gui.Hwnd) {
+                this._aiControls["Enabled"].Value := 0
+                this._Status(Strings.T("已取消启用 AI"))
+                this._MarkDirty()
+                return
+            }
+            ; Show the seeded actions immediately instead of an empty list.
+            if (this._aiRows.Length = 0) {
+                this._aiRows := this._model.DefaultAiRows()
+                this._FillAi()
             }
         }
         message := this._ApplyPending(this._model)
@@ -791,7 +1562,7 @@ class SettingsGui {
         ; language until the script restarts.
         if (this._model.Config().Get("Basic", "Language") != oldLanguage) {
             this._Status(Strings.T("界面语言已切换：重载脚本后适配器帮助等文本才会完全更新。"))
-            if (MsgBox(Strings.T("界面语言已切换。现在重载脚本以完全生效？"), Strings.T("Capslock2 设置"), "YesNo") = "Yes") {
+            if UiDialog.Confirm(Strings.T("界面语言已切换。现在重载脚本以完全生效？"), Strings.T("Capslock2 设置"), this._gui.Hwnd) {
                 this._commands["reloadScript"].Call()
                 return
             }
@@ -818,6 +1589,13 @@ class SettingsGui {
         if (not RegExMatch(cacheRaw, "^\d+$") or Integer(cacheRaw) > 500)
             return Strings.T("缓存条数必须是 0-500")
 
+        ai := this._CollectAi()
+        if not ai.Ok
+            return ai.Message
+        aiErrors := this._model.ValidateAi(ai.Rows)
+        if (aiErrors.Length > 0)
+            return aiErrors[1]
+
         model.ApplyBasic(collected.Value)
         model.ApplyTrans(Map(
             "SourceLanguage", this._transControls.Source.Value,
@@ -825,6 +1603,7 @@ class SettingsGui {
             "MyMemoryKey", this._transControls.KeyEdit.Value,
             "CacheSize", Integer(cacheRaw)
         ))
+        model.ApplyAi(ai.Value, ai.Rows)
         for layer, rows in this._keymapPending
             model.ApplyKeymap(layer, rows)
 
@@ -971,7 +1750,7 @@ class SettingsGui {
                 message .= "`n"
             }
             message .= Strings.T("这会替换当前的 Settings.ini；覆盖前会把现有内容写入 .bak，已有的 .bak 会先改名为带时间戳的副本。")
-            if (MsgBox(message, Strings.T("导入设置"), "YesNo") != "Yes") {
+            if not UiDialog.Confirm(message, Strings.T("导入设置"), this._gui.Hwnd) {
                 this._Status(Strings.T("已取消导入"))
                 return
             }

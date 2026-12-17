@@ -1,4 +1,4 @@
-﻿; Every service depends on this small contract, never on the Notifier UI.
+; Every service depends on this small contract, never on the Notifier UI.
 class Reporter {
     Debug(msg) => 0
     Info(msg) => 0

@@ -1,4 +1,4 @@
-﻿#Requires AutoHotkey v2.0.33+
+#Requires AutoHotkey v2.0.33+
 #Warn All, StdOut
 #Include ..\lib\harness.ahk
 #Include ..\..\lib\core\result.ahk
@@ -78,8 +78,11 @@ TestMain() {
     tasks.events["config.watch"].Call()
     Assert.Equal(settingsCounter.Calls, 1, "config change does not repeat")
 
-    watcher.Touch()
     FileAppend("Admin=1`n", cfgPath, "UTF-8")
+    ; The app calls Touch after saving, so mirror that order. Calling Touch
+    ; before the write only worked when both landed in the same FileGetTime
+    ; second, which made this assertion flaky around second boundaries.
+    watcher.Touch()
     tasks.events["config.watch"].Call()
     Assert.Equal(settingsCounter.Calls, 1, "Touch suppresses the save echo")
 

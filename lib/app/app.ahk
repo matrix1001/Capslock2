@@ -9,6 +9,7 @@ class App {
     http := ""
     managed := ""
     translate := ""
+    ai := ""
     python := ""
     registry := ""
     keymap := ""
@@ -17,6 +18,9 @@ class App {
     input := ""
     hotkeys := ""
     popup := ""
+    aiPopup := ""
+    promptDialog := ""
+    actionMenu := ""
     tray := ""
     watcher := ""
     autostart := ""
@@ -65,6 +69,7 @@ class App {
         loaded := this.config.Load()
         this.reporter.Configure(this.config)
         Strings.Init(this.config.Get("Basic", "Language"))
+        UiDark.Init()
 
         this.tasks := TaskHost((msg) => this.reporter.Error(msg, "task"))
         this.reporter.SetTasks(this.tasks)
@@ -85,6 +90,7 @@ class App {
         this.http := HttpClient()
         this.managed := ManagedService(this.config, this.process, this.reporter, this.tasks)
         this.translate := TranslateService(this.config, this.http)
+        this.ai := AiService(this.config, this.http, this._TouchConfigWatcher.Bind(this))
         this.python := PythonService(this.config, this.process)
 
         this.registry := AdapterRegistry()
@@ -108,7 +114,9 @@ class App {
         this.input := InputService(this.caps)
         this.caps.StartSafety()
         this.hotkeys := HotkeyBinder(this.input, this.reporter, () => this.ResumeIfSuspended(), () => this.Exit())
-        this.popup := TranslatePopup(this.tasks, this.hotkeys)
+        this.popup := ResultPopup(this.tasks, this.hotkeys)
+        this.aiPopup := AiChatPopup(this.tasks, this.hotkeys)
+        this.promptDialog := PromptDialog(this.tasks, this.ai, this.reporter)
 
         this.commands := this._Commands()
         this.tray := TrayUi(this.commands, this.config, this.managed, this.input, this.reporter)
@@ -126,7 +134,7 @@ class App {
             this.tasks,
             () => this._OnSettingsChanged(),
             () => this._OnScriptChanged(),
-            [A_ScriptDir . "\lib", A_ScriptDir . "\script"],
+            [A_ScriptDir . "\lib"],
             A_ScriptFullPath
         )
         this.watcher.Start()
@@ -175,6 +183,7 @@ class App {
         loaded := this.config.Load()
         this.reporter.Configure(this.config)
         this.translate.Configure(this.config)
+        this.ai.Configure(this.config)
         this.managed.Reload()
         this.keymap.Reload()
         this.caps.ResetUnboundNotices()
@@ -256,7 +265,7 @@ class App {
     }
 
     ShowSettings() {
-        SettingsGui.Open(SettingsModel(this.config, this.registry, this.window), this.commands, this.reporter, this.input)
+        SettingsGui.Open(SettingsModel(this.config, this.registry, this.window), this.commands, this.reporter, this.input, this.tasks, this.hotkeys, this.ai)
     }
 
     ShowDiagnostics() {
@@ -267,6 +276,20 @@ class App {
         if not IsObject(this.panel)
             this.panel := ManagedPanelUi(this.managed, this.tasks, this.reporter, this.commands)
         this.panel.Show()
+    }
+
+    ; The AI menu is created lazily: it needs the hotkey binder and TaskHost,
+    ; which exist after Start() has built the input graph.
+    ShowAiMenu(onChoose) {
+        if not IsObject(this.actionMenu)
+            this.actionMenu := ActionMenu(this.hotkeys, this.tasks)
+        this.actionMenu.Show(this.ai.Actions(), onChoose)
+    }
+
+    ; A pre-send check for context that is about to leave the machine. The
+    ; caller owns the wording; this method only provides the modal surface.
+    ConfirmAiContext(message, title, ownerHwnd := 0) {
+        return UiDialog.Confirm(message, title, ownerHwnd, false)
     }
 
     ManagedAction(action, name) {
@@ -347,7 +370,7 @@ class App {
         switch failure.Code {
             case "no_selection", "cancelled":
                 this.reporter.Info(failure.Message)
-            case "not_configured", "not_found", "access_denied", "timeout", "disabled", "network", "http_status", "api_limit", "empty", "bad_config", "too_long":
+            case "not_configured", "not_found", "access_denied", "timeout", "disabled", "network", "http_status", "api_limit", "empty", "bad_config", "too_long", "auth", "provider":
                 this.reporter.Warn(failure.Message, context)
             default:
                 this.reporter.Error(failure.Message, context)
@@ -419,7 +442,7 @@ class App {
             text .= Strings.T("检测到可能的冲突：") . this._JoinConflicts(conflicts) . "`n`n"
         text .= Strings.T("要随 Windows 启动 Capslock2 吗？")
         if (answer = "")
-            answer := MsgBox(text, Strings.T("Capslock2 - 首次运行"), "YesNo")
+            answer := UiDialog.Confirm(text, Strings.T("Capslock2 - 首次运行")) ? "Yes" : "No"
         if (answer = "No") {
             this.config.Set("Basic", "StartUp", 0)
             saved := this.config.Save()
@@ -470,6 +493,13 @@ class App {
 
     _OnScriptChanged() {
         this.reporter.Warn(Strings.T("脚本已变更 — 请用托盘“重载脚本”生效"), "script")
+    }
+
+    ; AI prompt history/actions save through ConfigStore themselves. Advance the
+    ; watcher baseline so our own write does not trigger an unnecessary reload.
+    _TouchConfigWatcher() {
+        if IsObject(this.watcher)
+            this.watcher.Touch()
     }
 
     _ReportConfigWarnings(warnings) {

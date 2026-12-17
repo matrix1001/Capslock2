@@ -38,6 +38,136 @@ class SettingsModel {
         )
     }
 
+    Ai() {
+        return Map(
+            "Enabled", this._config.Get("AI", "Enabled"),
+            "BaseUrl", this._config.Get("AI", "BaseUrl"),
+            "Model", this._config.Get("AI", "Model"),
+            "ApiKey", this._config.Get("AI", "ApiKey"),
+            "Timeout", this._config.Get("AI", "Timeout"),
+            "MaxInputChars", this._config.Get("AI", "MaxInputChars"),
+            "MaxTokens", this._config.Get("AI", "MaxTokens"),
+            "MaxTurns", this._config.Get("AI", "MaxTurns"),
+            "CacheSize", this._config.Get("AI", "CacheSize")
+        )
+    }
+
+    ; [Id, Label, Enabled, Prompt, Model, MaxTokens, Temperature, Favorite],
+    ; in file order.
+    AiRows() {
+        rows := []
+        for entry in this._config.GetAiActions()
+            rows.Push([
+                entry["Id"], entry["Label"], entry["Enabled"] ? 1 : 0, entry["Prompt"],
+                entry.Has("Model") ? entry["Model"] : "",
+                entry.Has("MaxTokens") ? entry["MaxTokens"] : "",
+                entry.Has("Temperature") ? entry["Temperature"] : "",
+                (entry.Has("Favorite") and entry["Favorite"]) ? 1 : 0
+            ])
+        return rows
+    }
+
+    DefaultAiRows() {
+        rows := []
+        for id in ConfigStore.SeededAiActions
+            rows.Push([id, "", 1, "", "", "", "", 0])
+        return rows
+    }
+
+    ; An empty Prompt is valid only for the seeded ids: the runtime resolves
+    ; those from the localized defaults. A custom action without a prompt
+    ; would silently never appear in the menu.
+    IsDefaultAiAction(id) {
+        lower := StrLower(Trim(id))
+        for known in ConfigStore.SeededAiActions {
+            if (StrLower(known) = lower)
+                return true
+        }
+        return false
+    }
+
+    ValidateAi(rows) {
+        errors := []
+        seen := Map()
+        for row in rows {
+            id := Trim(row[1])
+            if (id = "") {
+                errors.Push(Strings.T("AI 动作名称不能为空"))
+                continue
+            }
+            if not RegExMatch(id, "^[A-Za-z0-9_-]{1,32}$") {
+                errors.Push(Format(Strings.T("AI 动作名称只能用字母、数字、_ 或 -（最多 32 个）：{}"), id))
+                continue
+            }
+            lower := StrLower(id)
+            if seen.Has(lower)
+                errors.Push(Format(Strings.T("重复的 AI 动作名称：{}"), id))
+            seen[lower] := true
+            if (lower = "__prompt__")
+                errors.Push(Format(Strings.T("这个动作 ID 是保留的：{}"), id))
+            if (Trim(row[4]) = "" and not this.IsDefaultAiAction(id))
+                errors.Push(Format(Strings.T("AI 动作“{}”缺少提示词"), id))
+            if InStr(row[2], "`r") or InStr(row[2], "`n")
+                errors.Push(Format(Strings.T("AI 动作“{}”的标签不能换行"), id))
+            model := Trim(this._AiCell(row, 5) . "")
+            if InStr(model, "`r") or InStr(model, "`n")
+                errors.Push(Format(Strings.T("AI 动作“{}”的模型名不能换行"), id))
+            maxTokens := Trim(this._AiCell(row, 6) . "")
+            if (maxTokens != "") {
+                if not RegExMatch(maxTokens, "^\d+$")
+                    errors.Push(Strings.T("AI 最大输出必须是 64-8192 tokens"))
+                else if (Integer(maxTokens) < 64 or Integer(maxTokens) > 8192)
+                    errors.Push(Strings.T("AI 最大输出必须是 64-8192 tokens"))
+            }
+            temperature := Trim(this._AiCell(row, 7) . "")
+            if (temperature != "") {
+                if not RegExMatch(temperature, "^\d+(\.\d+)?$")
+                    errors.Push(Strings.T("AI 温度必须是 0-2"))
+                else if (temperature + 0 > 2)
+                    errors.Push(Strings.T("AI 温度必须是 0-2"))
+            }
+        }
+        return errors
+    }
+
+    _AiCell(row, index) {
+        if not IsObject(row) or row.Length < index
+            return ""
+        return row[index]
+    }
+
+    ApplyAi(values, rows) {
+        for key in ["Enabled", "BaseUrl", "Model", "ApiKey", "Timeout", "MaxInputChars", "MaxTokens", "MaxTurns", "CacheSize"]
+            this._config.Set("AI", key, values[key])
+        ; Remove then re-add: Map assignment keeps the old slot, so the menu
+        ; order would not follow the list otherwise.
+        for entry in this._config.GetAiActions()
+            this._config.RemoveSection("AI.Action." . entry["Id"])
+        for row in rows {
+            id := Trim(row[1])
+            if (id = "")
+                continue
+            fields := Map("Enabled", row[3] ? "1" : "0")
+            if (Trim(row[2]) != "")
+                fields["Label"] := Trim(row[2])
+            if (Trim(row[4]) != "")
+                fields["Prompt"] := Trim(row[4])
+            model := Trim(this._AiCell(row, 5) . "")
+            if (model != "")
+                fields["Model"] := model
+            maxTokens := Trim(this._AiCell(row, 6) . "")
+            if (maxTokens != "")
+                fields["MaxTokens"] := maxTokens
+            temperature := Trim(this._AiCell(row, 7) . "")
+            if (temperature != "")
+                fields["Temperature"] := temperature
+            favoriteRaw := StrLower(Trim(this._AiCell(row, 8) . ""))
+            if (favoriteRaw = "1" or favoriteRaw = "true" or favoriteRaw = "yes" or favoriteRaw = "on")
+                fields["Favorite"] := "1"
+            this._config.Replace("AI.Action." . id, fields)
+        }
+    }
+
     AdapterNames() => this._registry.Names()
 
     AdapterInfo(name) {
@@ -220,6 +350,8 @@ class SettingsModel {
             seen[key] := true
             if InStr(name, "=") or InStr(name, "`r") or InStr(name, "`n")
                 errors.Push(Format(Strings.T("[窗口] 名称包含不支持的字符：{}"), name))
+            if (Trim(row[2]) = "")
+                errors.Push(Format(Strings.T("窗口匹配不能为空：{}"), name))
         }
         return errors
     }

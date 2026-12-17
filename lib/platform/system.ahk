@@ -1,6 +1,12 @@
 class ClipboardService {
     BlockedByPassword := false
 
+    GetText() {
+        try return A_Clipboard
+        catch
+            return ""
+    }
+
     GetSelectedText(waitSec := 0.5) {
         this.BlockedByPassword := false
         focus := this._FocusedEdit()
@@ -144,10 +150,6 @@ class ClipboardService {
             or cls = "CASCADIA_HOSTING_WINDOW_CLASS"
             or cls = "VirtualConsole"
             or cls = "mintty")
-    }
-
-    SetText(text) {
-        A_Clipboard := text
     }
 }
 

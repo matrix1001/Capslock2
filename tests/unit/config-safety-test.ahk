@@ -4,7 +4,6 @@
 #Include ..\..\lib\core\result.ahk
 #Include ..\..\lib\core\reporter.ahk
 #Include ..\..\lib\core\schema.ahk
-#Include ..\..\lib\core\migrate.ahk
 #Include ..\..\lib\services\config_store.ahk
 #Include ..\lib\assert.ahk
 
@@ -16,13 +15,6 @@ class SafetyReporter {
     Warn(msg, context := "") {
     }
     Error(msg, context := "") {
-    }
-}
-
-; Simulates the safety net failing to write (stale/read-only/locked .bak).
-class FailingBackupStore extends ConfigStore {
-    Backup() {
-        return Result.FailWith("backup_failed", "simulated", this.Path())
     }
 }
 
@@ -40,7 +32,7 @@ TestMain() {
     caseStore := ConfigStore({Path: casePath, Explicit: true}, SafetyReporter())
     caseLoaded := caseStore.Load()
     Assert.True(caseLoaded.Ok, "lowercase switch loads")
-    Assert.True(caseStore.GetSwitchEntries().Has("Foo"), "lowercase switch entry visible")
+    Assert.True(caseStore.GetSection("Switch").Has("Foo"), "lowercase switch entry visible")
     Assert.Equal(caseStore.GetRaw("Switch", "foo"), "notepad.exe", "switch key is case-insensitive")
     Assert.True(caseStore.Save().Ok, "lowercase switch saves")
     caseText := FileRead(casePath, "UTF-8")
@@ -87,18 +79,6 @@ TestMain() {
     Assert.True(backupResult.Ok, "backup succeeds for a writable file")
     Assert.True(FileExist(backupPath . ".bak"), "backup file created")
     Assert.Contains(FileRead(backupPath . ".bak", "UTF-8"), "StartUp=0", "backup keeps the content")
-
-    ; A migration must not overwrite the config when the backup cannot be
-    ; written. There is no portable way to make FileCopy fail on demand, so the
-    ; store's Backup() is overridden: that is exactly the contract Load() must
-    ; honour when a real copy fails.
-    guardPath := caseDir . "\guard.ini"
-    FileAppend("[Basic]`nShortPress=1`nStartUp=0`n", guardPath, "UTF-8-RAW")
-    guardStore := FailingBackupStore({Path: guardPath, Explicit: true}, SafetyReporter())
-    guardStore.Load()
-    Assert.True(guardStore.RefuseWrite(), "failed backup leaves the config read-only")
-    Assert.False(guardStore.Save().Ok, "read-only after a failed backup")
-    Assert.Contains(FileRead(guardPath, "UTF-8"), "ShortPress=1", "unmigrated config left intact")
 
     try DirDelete(caseDir, true)
     Assert.Done()
