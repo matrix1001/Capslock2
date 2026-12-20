@@ -62,5 +62,15 @@ Assert.True(r.Ok, "language auto accepted")
     Assert.False(r.Ok, "AI turns below min rejected")
     Assert.Equal(r.Value, 1, "AI turns clamp to min")
 
+    Assert.Equal(ConfigSchema.Field("Palette", "Renderer").Default, "auto",
+        "launcher renderer defaults to accessibility-aware auto")
+    r := ConfigSchema.Coerce(ConfigSchema.Field("Palette", "Renderer"), "auto")
+    Assert.True(r.Ok and r.Value = "auto", "auto launcher renderer is a valid value")
+    r := ConfigSchema.Coerce(ConfigSchema.Field("Palette", "Renderer"), "classic")
+    Assert.True(r.Ok and r.Value = "classic", "classic launcher renderer is a valid rollback value")
+    r := ConfigSchema.Coerce(ConfigSchema.Field("Palette", "Renderer"), "unknown")
+    Assert.False(r.Ok, "unknown launcher renderer is rejected")
+    Assert.Equal(r.Value, "auto", "invalid launcher renderer falls back to auto")
+
     Assert.Done()
 }

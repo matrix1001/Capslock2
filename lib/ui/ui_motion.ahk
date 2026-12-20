@@ -1,6 +1,7 @@
 ; Small timer-driven motion helpers. Transient surfaces fade in briefly, and
 ; size/position changes are tweened instead of snapping. Hover states never
-; animate. Timers still go through TaskHost (the only SetTimer caller).
+; animate. Timers still go through TaskHost (the only SetTimer caller), while
+; elapsed time uses QueryPerformanceCounter for stable tween progress.
 class UiMotion {
     ; Honour the Windows "show animations" setting (SPI_GETCLIENTAREAANIMATION).
     static animationsEnabled() {
@@ -16,6 +17,18 @@ class UiMotion {
 
     static EaseOut(t) => 1 - (1 - t) ** 3
 
+    static _NowMs() {
+        static freq := 0
+        if (freq = 0) {
+            DllCall("kernel32\QueryPerformanceFrequency", "Int64*", &frequency := 0)
+            if (frequency <= 0)
+                return A_TickCount
+            freq := frequency
+        }
+        DllCall("kernel32\QueryPerformanceCounter", "Int64*", &ticks := 0)
+        return ticks * 1000.0 / freq
+    }
+
     ; Ramp a just-shown window from nearly invisible to opaque. The alpha is
     ; set to 1 synchronously so the window never flashes at full opacity.
     static FadeIn(hwnd, tasks, name, durationMs := 0) {
@@ -28,7 +41,7 @@ class UiMotion {
         try WinSetTransparent(1, "ahk_id " . hwnd)
         catch
             return
-        start := A_TickCount
+        start := UiMotion._NowMs()
         tasks.Every(name, UiTheme.MotionStepMs, () => UiMotion._FadeStep(hwnd, tasks, name, start, durationMs))
     }
 
@@ -37,7 +50,7 @@ class UiMotion {
             tasks.Cancel(name)
             return
         }
-        t := Min(1, (A_TickCount - start) / durationMs)
+        t := Min(1, (UiMotion._NowMs() - start) / durationMs)
         try WinSetTransparent(1 + Round(254 * UiMotion.EaseOut(t)), "ahk_id " . hwnd)
         catch {
             tasks.Cancel(name)
@@ -58,12 +71,12 @@ class UiMotion {
                 doneFn.Call()
             return
         }
-        start := A_TickCount
+        start := UiMotion._NowMs()
         tasks.Every(name, UiTheme.MotionStepMs, () => UiMotion._TweenStep(tasks, name, start, durationMs, stepFn, doneFn))
     }
 
     static _TweenStep(tasks, name, start, durationMs, stepFn, doneFn) {
-        t := Min(1, (A_TickCount - start) / durationMs)
+        t := Min(1, (UiMotion._NowMs() - start) / durationMs)
         try {
             stepFn.Call(UiMotion.EaseOut(t))
         } catch {

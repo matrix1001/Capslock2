@@ -156,4 +156,26 @@ class KeymapService {
     Warnings() => this._warnings
     Advisories() => this._advisories
     Count() => this._base.Count
+
+    ; Effective bindings for the foreground application, after app-layer
+    ; overrides. The launcher exposes these as searchable actions while leaving
+    ; the maps themselves private.
+    EffectiveBindings(exe) {
+        layer := LayerResolver.ForExe(exe)
+        lookup := (layer != "" and this._layers.Has(layer)) ? this._layers[layer] : this._base
+        out := []
+        for key, item in lookup
+            out.Push({Key: key, Binding: item})
+        loop out.Length - 1 {
+            i := A_Index + 1
+            current := out[i]
+            j := i - 1
+            while j >= 1 and StrCompare(out[j].Key, current.Key) > 0 {
+                out[j + 1] := out[j]
+                j -= 1
+            }
+            out[j + 1] := current
+        }
+        return out
+    }
 }

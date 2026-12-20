@@ -10,8 +10,20 @@ class SettingsGui {
     _tasks := ""
     _hotkeys := ""
     _ai := ""
+    _launcherFileIndex := ""
+    _clipboardHistory := ""
     _gui := ""
-    _tab := ""
+    _nav := ""
+    _navLabels := []
+    _activePage := 1
+    _currentPage := 0
+    _pageControls := []
+    _contentOffsetX := 0
+    _contentOffsetY := 0
+    _baseTitle := ""
+    _pageHeading := ""
+    _pageDescription := ""
+    _pageDescriptions := []
     _statusText := ""
     _removedLayers := []
     _dirty := false
@@ -27,6 +39,19 @@ class SettingsGui {
     _aiTestButton := ""
     _aiTestModel := ""
     _aiTestDeadline := 0
+    _launcherSnippetRows := []
+    _launcherSnippetList := ""
+    _launcherCommandRows := []
+    _launcherCommandList := ""
+    _launcherFileControls := ""
+    _launcherClipControls := ""
+    _launcherFileStatus := ""
+    _launcherClipStatus := ""
+    _launcherClipPauseBtn := ""
+    _launcherStatusKey := ""
+    _launcherPageControls := []
+    _launcherSectionSelect := ""
+    _launcherShortcutsStale := false
     _picking := false
     _pickOverlay := ""
     _pickHint := ""
@@ -41,7 +66,7 @@ class SettingsGui {
     _pickHoverBox := ""
     _pickScale := 1
 
-    static Open(model, commands, reporter, input := "", tasks := "", hotkeys := "", ai := "") {
+    static Open(model, commands, reporter, input := "", tasks := "", hotkeys := "", ai := "", fileIndex := "", clipboardHistory := "") {
         if IsObject(SettingsGui._current) {
             try {
                 hwnd := SettingsGui._current._gui.Hwnd
@@ -51,7 +76,7 @@ class SettingsGui {
                 }
             }
         }
-        inst := SettingsGui(model, commands, reporter, input, tasks, hotkeys, ai)
+        inst := SettingsGui(model, commands, reporter, input, tasks, hotkeys, ai, fileIndex, clipboardHistory)
         SettingsGui._current := inst
         inst.Show()
     }
@@ -100,6 +125,14 @@ class SettingsGui {
         return "auto"
     }
 
+    static ThemeNames() {
+        return [Strings.T("深色"), Strings.T("浅色")]
+    }
+
+    static ThemeIndex(value) => value = "light" ? 2 : 1
+
+    static ThemeMode(control) => control.Value = 2 ? "light" : "dark"
+
     ; Panic is a safety hotkey, so the UI only offers presets: an invalid
     ; custom value would fail to bind at the next start and leave the user with
     ; no emergency exit. A custom value from the INI is kept as an extra entry.
@@ -131,7 +164,7 @@ class SettingsGui {
         return (index >= 1 and index <= values.Length) ? values[index] : ""
     }
 
-    __New(model, commands, reporter, input := "", tasks := "", hotkeys := "", ai := "") {
+    __New(model, commands, reporter, input := "", tasks := "", hotkeys := "", ai := "", fileIndex := "", clipboardHistory := "") {
         this._model := model
         this._commands := commands
         this._reporter := reporter
@@ -139,46 +172,151 @@ class SettingsGui {
         this._tasks := tasks
         this._hotkeys := hotkeys
         this._ai := ai
+        this._launcherFileIndex := fileIndex
+        this._clipboardHistory := clipboardHistory
     }
 
     Show(hidden := false) {
-        this._gui := Gui(, Strings.T("Capslock2 设置"))
+        this._baseTitle := Strings.T("Capslock2 设置")
+        this._gui := Gui(, this._baseTitle)
         this._gui.BackColor := "c" . UiTheme.Bg
-        this._gui.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
-        this._tab := this._gui.Add("Tab3", "x10 y10 w580 h400", [Strings.T("基础"), Strings.T("键位"), Strings.T("窗口"), Strings.T("后台托管"), Strings.T("翻译"), "AI"])
+        this._gui.SetFont(UiTheme.FontBody . " c" . UiTheme.TextPrimary, UiTheme.Font)
+        this._contentOffsetX := 0
+        this._currentPage := 0
+        this._activePage := 1
+        this._pageControls := [[], [], [], [], [], [], []]
+        this._Add("Text", "x14 y12 w146 c" . UiTheme.TextSecondary, "Capslock2")
+        this._nav := this._Add("ListView", "x12 y40 w148 h" . (UiTheme.SettingsH - 64)
+            . " -Multi -Hdr LV0x10000", [""])
+        this._nav.ModifyCol(1, 142)
+        this._navLabels := [Strings.T("基础"), Strings.T("键位"), Strings.T("窗口"),
+            Strings.T("后台托管"), Strings.T("翻译"), "AI", Strings.T("启动器")]
+        for label in this._navLabels
+            this._nav.Add(, "  " . label)
+        this._nav.OnEvent("ItemSelect", (*) => this._OnNavChange())
+        this._Add("Text", "x172 y14 w1 h" . (UiTheme.SettingsH - 30) . " Background" . UiTheme.Divider, "")
+        this._contentOffsetX := UiTheme.SettingsNavW
+        this._pageHeading := this._Add("Text", "x20 y8 w560", "")
+        this._pageHeading.SetFont(UiTheme.FontTitle . " bold c" . UiTheme.TextPrimary, UiTheme.Font)
+        this._pageDescription := this._Add("Text", "x20 y30 w560 c" . UiTheme.TextMuted, "")
+        this._pageDescriptions := [
+            Strings.T("启动行为、界面语言、Python 与代理。"),
+            Strings.T("管理基础层和按应用生效的 Caps 层按键。"),
+            Strings.T("维护窗口名称、匹配规则与启动项。"),
+            Strings.T("管理随 Capslock2 启动/停止的进程、计划任务和服务。"),
+            Strings.T("配置翻译服务、语言与缓存。"),
+            Strings.T("配置 AI 服务、动作和提示词历史。"),
+            Strings.T("管理文本片段、自定义命令、文件搜索和剪贴板历史。")
+        ]
+        this._contentOffsetY := 20
         this._BuildBasic()
         this._BuildKeymap()
         this._BuildSwitch()
         this._BuildManaged()
         this._BuildTrans()
         this._BuildAi()
-        this._tab.UseTab()
+        this._EndPage()
+        this._BuildLauncher()
+        this._EndPage()
+        this._contentOffsetY := 0
         this._openedContent := this._ConfigText()
 
-        this._gui.Add("Button", "x10 y420 w80", Strings.T("保存")).OnEvent("Click", this._OnSave.Bind(this))
-        this._gui.Add("Button", "x100 y420 w80", Strings.T("取消")).OnEvent("Click", (*) => this._RequestClose())
-        this._gui.Add("Button", "x190 y420 w100", Strings.T("重载")).OnEvent("Click", (*) => this._ReloadFromDisk())
-        this._gui.Add("Button", "x300 y420 w70", Strings.T("导出...")).OnEvent("Click", (*) => this._Export())
-        this._gui.Add("Button", "x380 y420 w70", Strings.T("导入...")).OnEvent("Click", (*) => this._Import())
-        this._statusText := this._gui.Add("Edit", "x10 y452 w580 h34 ReadOnly VScroll c" . UiTheme.TextError, "")
+        this._Add("Button", "x10 y420 w80", Strings.T("保存")).OnEvent("Click", this._OnSave.Bind(this))
+        this._Add("Button", "x100 y420 w80", Strings.T("取消")).OnEvent("Click", (*) => this._RequestClose())
+        this._Add("Button", "x190 y420 w100", Strings.T("重载")).OnEvent("Click", (*) => this._ReloadFromDisk())
+        this._Add("Button", "x300 y420 w70", Strings.T("导出...")).OnEvent("Click", (*) => this._Export())
+        this._Add("Button", "x380 y420 w70", Strings.T("导入...")).OnEvent("Click", (*) => this._Import())
+        this._statusText := this._Add("Edit", "x10 y452 w580 h34 ReadOnly VScroll c" . UiTheme.TextError, "")
         this._gui.OnEvent("Close", this._OnClose.Bind(this))
         this._gui.OnEvent("Escape", (*) => this._RequestClose())
+        this._SelectPage(1)
         UiDark.Apply(this._gui)
+        if IsObject(this._tasks) and (IsObject(this._launcherFileIndex) or IsObject(this._clipboardHistory)) {
+            this._launcherStatusKey := "settings.launcher.status." . ObjPtr(this)
+            this._tasks.Every(this._launcherStatusKey, 500, () => this._RefreshLauncherStatus())
+        }
         if hidden {
-            this._gui.Show("w600 h500 Hide")
+            this._gui.Show("w" . UiTheme.SettingsW . " h" . UiTheme.SettingsH . " Hide")
             UiDark.AfterShow(this._gui)
             return
         }
         this._ShowWindow()
     }
 
+    _BeginPage(index) {
+        this._currentPage := index
+        this._AddPageCard()
+    }
+
+    _AddPageCard() {
+        this._Add("Text", "x12 y34 w576 h1 Background" . UiTheme.CardBorder, "")
+        this._Add("Text", "x12 y396 w576 h1 Background" . UiTheme.CardBorder, "")
+        this._Add("Text", "x12 y34 w1 h363 Background" . UiTheme.CardBorder, "")
+        this._Add("Text", "x588 y34 w1 h363 Background" . UiTheme.CardBorder, "")
+    }
+
+    _EndPage() {
+        this._currentPage := 0
+    }
+
+    ; Adds a control to the main settings GUI, shifts its x coordinate into the
+    ; content area after the navigation rail, and records it for page switching.
+    _Add(ctrlType, options, text := "") {
+        if (this._contentOffsetX != 0 and RegExMatch(options, "(^|\s)x(-?\d+)", &m)) {
+            shiftedX := Integer(m[2]) + this._contentOffsetX
+            replacement := (m[1] != "" ? m[1] : "") . "x" . shiftedX
+            options := SubStr(options, 1, m.Pos - 1) . replacement . SubStr(options, m.Pos + m.Len)
+        }
+        if (this._contentOffsetY != 0 and RegExMatch(options, "(^|\s)y(-?\d+)", &my)) {
+            shiftedY := Integer(my[2]) + this._contentOffsetY
+            replacement := (my[1] != "" ? my[1] : "") . "y" . shiftedY
+            options := SubStr(options, 1, my.Pos - 1) . replacement . SubStr(options, my.Pos + my.Len)
+        }
+        ctrl := this._gui.Add(ctrlType, options, text)
+        if (this._currentPage >= 1 and this._currentPage <= this._pageControls.Length)
+            this._pageControls[this._currentPage].Push(ctrl)
+        return ctrl
+    }
+
+    _OnNavChange() {
+        if not IsObject(this._nav)
+            return
+        row := this._nav.GetNext()
+        if (row > 0 and row != this._activePage)
+            this._SelectPage(row)
+    }
+
+    _SelectPage(index) {
+        if not IsObject(this._pageControls) or this._pageControls.Length < 7
+            return
+        index := Integer(index)
+        if (index < 1 or index > 7)
+            return
+        this._activePage := index
+        if IsObject(this._pageHeading) and index <= this._navLabels.Length
+            this._pageHeading.Value := this._navLabels[index]
+        if IsObject(this._pageDescription) and index <= this._pageDescriptions.Length
+            this._pageDescription.Value := this._pageDescriptions[index]
+        if IsObject(this._nav) {
+            for rowIndex, label in this._navLabels
+                this._nav.Modify(rowIndex, "", (rowIndex = index ? "● " : "  ") . label)
+            try this._nav.Modify(index, "Select Focus Vis")
+        }
+        for pageIndex, controls in this._pageControls {
+            for ctrl in controls
+                ctrl.Visible := pageIndex = index
+        }
+        if (index = 7)
+            this._ShowLauncherSection(this._launcherSectionSelect.Value)
+    }
+
     ; Open at the position last used in this session, otherwise centred on the
-    ; monitor under the pointer. x/y are physical screen pixels; 600x500 are
-    ; logical sizes that Gui scales with the DPI.
+    ; monitor under the pointer. x/y are physical screen pixels; the design
+    ; size is logical and Gui scales it with the DPI.
     _ShowWindow(x := "", y := "") {
         scale := A_ScreenDPI / 96
-        physicalW := Round(600 * scale)
-        physicalH := Round(500 * scale)
+        physicalW := Round(UiTheme.SettingsW * scale)
+        physicalH := Round(UiTheme.SettingsH * scale)
         if (x = "" or y = "") {
             if IsObject(SettingsGui._lastPos) {
                 x := SettingsGui._lastPos.X
@@ -195,7 +333,7 @@ class SettingsGui {
         MonitorGetWorkArea(mon, &left, &top, &right, &bottom)
         x := Max(left, Min(x, right - physicalW))
         y := Max(top, Min(y, bottom - physicalH))
-        this._gui.Show(Format("x{} y{} w600 h500", x, y))
+        this._gui.Show(Format("x{} y{} w{} h{}", x, y, UiTheme.SettingsW, UiTheme.SettingsH))
         UiDark.AfterShow(this._gui)
     }
 
@@ -223,6 +361,10 @@ class SettingsGui {
     _Destroy() {
         this._closing := true
         this._CancelAiTest()
+        if (this._launcherStatusKey != "" and IsObject(this._tasks)) {
+            this._tasks.Cancel(this._launcherStatusKey)
+            this._launcherStatusKey := ""
+        }
         this._PickCleanup()
         if IsObject(this._input)
             try this._input.CancelCapture()
@@ -249,12 +391,14 @@ class SettingsGui {
         WinGetPos(&x, &y, , , "ahk_id " . this._gui.Hwnd)
         if (x > -30000 and y > -30000)
             SettingsGui._lastPos := {X: x, Y: y}
+        activePage := this._activePage
         this._commands["reload"].Call()
         ; Rebuild from the reloaded config and show the replacement at the same
         ; position before destroying the old window, so the values and strings
         ; refresh without a close/reopen flash.
-        replacement := SettingsGui(this._model.CloneWith(this._model.Config()), this._commands, this._reporter, this._input, this._tasks, this._hotkeys, this._ai)
+        replacement := SettingsGui(this._model.CloneWith(this._model.Config()), this._commands, this._reporter, this._input, this._tasks, this._hotkeys, this._ai, this._launcherFileIndex, this._clipboardHistory)
         replacement.Show(true)
+        replacement._SelectPage(activePage)
         SettingsGui._current := replacement
         replacement._ShowWindow()
         this._Destroy()
@@ -262,6 +406,9 @@ class SettingsGui {
 
     _MarkDirty() {
         this._dirty := true
+        this._launcherShortcutsStale := true
+        if IsObject(this._gui) and this._baseTitle != ""
+            try WinSetTitle(this._baseTitle . " *", "ahk_id " . this._gui.Hwnd)
     }
 
     ; Compare the file content itself, not ConfigStore's cached mtime: the
@@ -290,7 +437,7 @@ class SettingsGui {
 
     ; === Basic ===
     _BuildBasic() {
-        this._tab.UseTab(1)
+        this._BeginPage(1)
         values := this._model.Basic()
         y := 40
         checkboxes := Map()
@@ -303,7 +450,7 @@ class SettingsGui {
             "DoubleTapLatch", Strings.T("双击 Caps 锁定层")
         )
         for key, label in labels {
-            checkbox := this._gui.Add("Checkbox", "x20 y" . y . " w300", label)
+            checkbox := this._Add("Checkbox", "x20 y" . y . " w300", label)
             checkbox.Value := values[key]
             checkbox.OnEvent("Click", (*) => this._MarkDirty())
             y += 25
@@ -312,13 +459,13 @@ class SettingsGui {
 
         ; Language sits beside the first checkbox row so the tab keeps its
         ; height; the value is stored by index (see LanguageMode).
-        this._gui.Add("Text", "x330 y40 w80", Strings.T("界面语言："))
-        languageDDL := this._gui.Add("DropDownList", "x410 y36 w150", SettingsGui.LanguageNames())
+        this._Add("Text", "x330 y40 w80", Strings.T("界面语言："))
+        languageDDL := this._Add("DropDownList", "x410 y36 w150", SettingsGui.LanguageNames())
         languageDDL.Choose(SettingsGui.LanguageIndex(values["Language"]))
         languageDDL.OnEvent("Change", (*) => this._MarkDirty())
 
         ; Panic hotkey presets sit beside the second checkbox row.
-        this._gui.Add("Text", "x330 y65 w90", Strings.T("紧急退出键："))
+        this._Add("Text", "x330 y65 w90", Strings.T("紧急退出键："))
         panicNames := SettingsGui.PanicNames()
         panicValues := SettingsGui.PanicValues()
         panicIndex := SettingsGui.PanicIndex(values["PanicHotkey"])
@@ -327,32 +474,37 @@ class SettingsGui {
             panicValues.Push(values["PanicHotkey"])
             panicIndex := panicNames.Length
         }
-        panicDDL := this._gui.Add("DropDownList", "x425 y61 w135", panicNames)
+        panicDDL := this._Add("DropDownList", "x425 y61 w135", panicNames)
         panicDDL.Choose(panicIndex)
         panicDDL.OnEvent("Change", (*) => this._MarkDirty())
 
-        this._gui.Add("Text", "x20 y" . y . " w120", Strings.T("双击间隔 (ms)："))
-        doubleTap := this._gui.Add("Edit", "x150 y" . (y - 4) . " w80", values["DoubleTapMs"])
+        this._Add("Text", "x330 y90 w80", Strings.T("界面主题："))
+        themeDDL := this._Add("DropDownList", "x410 y86 w150", SettingsGui.ThemeNames())
+        themeDDL.Choose(SettingsGui.ThemeIndex(values["Theme"]))
+        themeDDL.OnEvent("Change", (*) => this._MarkDirty())
+
+        this._Add("Text", "x20 y" . y . " w120", Strings.T("双击间隔 (ms)："))
+        doubleTap := this._Add("Edit", "x150 y" . (y - 4) . " w80", values["DoubleTapMs"])
         doubleTap.OnEvent("Change", (*) => this._MarkDirty())
         y += 30
 
-        this._gui.Add("Text", "x20 y" . y . " w100", Strings.T("Python 路径："))
-        pyEdit := this._gui.Add("Edit", "x125 y" . (y - 4) . " w275", values["Python"])
+        this._Add("Text", "x20 y" . y . " w100", Strings.T("Python 路径："))
+        pyEdit := this._Add("Edit", "x125 y" . (y - 4) . " w275", values["Python"])
         pyEdit.OnEvent("Change", (*) => this._MarkDirty())
-        pyBrowse := this._gui.Add("Button", "x410 y" . (y - 4) . " w90", Strings.T("浏览..."))
+        pyBrowse := this._Add("Button", "x410 y" . (y - 4) . " w90", Strings.T("浏览..."))
         pyBrowse.OnEvent("Click", (*) => this._BrowsePython())
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w80", Strings.T("超时 (秒)："))
-        pyTimeout := this._gui.Add("Edit", "x105 y" . (y - 4) . " w60", values["PythonTimeout"])
+        this._Add("Text", "x20 y" . y . " w80", Strings.T("超时 (秒)："))
+        pyTimeout := this._Add("Edit", "x105 y" . (y - 4) . " w60", values["PythonTimeout"])
         pyTimeout.OnEvent("Change", (*) => this._MarkDirty())
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w80", Strings.T("代理模式："))
-        proxyDDL := this._gui.Add("DropDownList", "x105 y" . (y - 4) . " w150", SettingsGui.ProxyNames())
+        this._Add("Text", "x20 y" . y . " w80", Strings.T("代理模式："))
+        proxyDDL := this._Add("DropDownList", "x105 y" . (y - 4) . " w150", SettingsGui.ProxyNames())
         proxyDDL.Choose(values["Proxy"] = "system" ? 2 : values["Proxy"] = "force" ? 3 : 1)
         proxyDDL.OnEvent("Change", (*) => this._MarkDirty())
         y += 28
 
-        this._gui.Add("Text", "x20 y" . y . " w120", Strings.T("Caps 短按："))
+        this._Add("Text", "x20 y" . y . " w120", Strings.T("Caps 短按："))
         shortLabels := [Strings.T("切换 CapsLock"), Strings.T("切换输入法 (Ctrl+Space)"), "Esc"]
         shortValues := ["ToggleCapsLock", "Send(^{Space})", "Send({Esc})"]
         shortOptions := shortLabels.Clone()
@@ -366,19 +518,19 @@ class SettingsGui {
             shortValues.Push(values["ShortPress"])
             shortIndex := shortOptions.Length
         }
-        shortDDL := this._gui.Add("DropDownList", "x150 y" . (y - 4) . " w220", shortOptions)
+        shortDDL := this._Add("DropDownList", "x150 y" . (y - 4) . " w220", shortOptions)
         shortDDL.Choose(shortIndex)
         shortDDL.OnEvent("Change", (*) => this._MarkDirty())
         y += 28
 
-        this._gui.Add("Text", "x20 y" . y . " w120", Strings.T("消息级别："))
-        levelDDL := this._gui.Add("DropDownList", "x150 y" . (y - 4) . " w150", Strings.MsgLevelNames())
+        this._Add("Text", "x20 y" . y . " w120", Strings.T("消息级别："))
+        levelDDL := this._Add("DropDownList", "x150 y" . (y - 4) . " w150", Strings.MsgLevelNames())
         levelDDL.Choose(values["MsgLevel"] + 1)
         levelDDL.OnEvent("Change", (*) => this._MarkDirty())
         y += 28
-        this._gui.Add("Text", "x20 y" . y . " w540 c" . UiTheme.TextMuted, Strings.T("管理员修改需重启；其他设置在保存后生效。"))
+        this._Add("Text", "x20 y" . y . " w540 c" . UiTheme.TextMuted, Strings.T("管理员修改需重启；其他设置在保存后生效。"))
 
-        this._basic := {Checkboxes: checkboxes, Python: pyEdit, PythonTimeout: pyTimeout, Proxy: proxyDDL, Short: shortDDL, Level: levelDDL, DoubleTap: doubleTap, Language: languageDDL, Panic: panicDDL, ShortValues: shortValues, ShortLabels: shortLabels}
+        this._basic := {Checkboxes: checkboxes, Python: pyEdit, PythonTimeout: pyTimeout, Proxy: proxyDDL, Short: shortDDL, Level: levelDDL, DoubleTap: doubleTap, Language: languageDDL, Theme: themeDDL, Panic: panicDDL, ShortValues: shortValues, ShortLabels: shortLabels}
     }
 
     _BrowsePython() {
@@ -391,7 +543,7 @@ class SettingsGui {
 
     ; === Keymap ===
     _BuildKeymap() {
-        this._tab.UseTab(2)
+        this._BeginPage(2)
         layers := this._model.KeymapLayers()
         this._layerSet := Map()
         for layer in layers
@@ -402,25 +554,25 @@ class SettingsGui {
 
         ; Keep this row below the tab header, like the other pages. At y8 the
         ; controls sat behind the Tab3 header and their edges showed through.
-        this._gui.Add("Text", "x20 y40 w60", Strings.T("键位层："))
-        this._layerDDL := this._gui.Add("DropDownList", "x80 y36 w175", layers)
+        this._Add("Text", "x20 y40 w60", Strings.T("键位层："))
+        this._layerDDL := this._Add("DropDownList", "x80 y36 w175", layers)
         this._layerDDL.Choose(1)
         this._layerDDL.OnEvent("Change", (*) => this._OnLayerChange(SettingsGui.LayerName(this._layerDDL)))
-        this._gui.Add("Button", "x260 y36 w75", Strings.T("新建")).OnEvent("Click", (*) => this._NewLayer())
-        this._gui.Add("Button", "x340 y36 w90", Strings.T("从窗口")).OnEvent("Click", (*) => this._NewLayerFromWindow())
-        this._gui.Add("Button", "x435 y36 w65", Strings.T("重命名")).OnEvent("Click", (*) => this._RenameLayer())
-        this._gui.Add("Button", "x505 y36 w60", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteLayer())
+        this._Add("Button", "x260 y36 w75", Strings.T("新建")).OnEvent("Click", (*) => this._NewLayer())
+        this._Add("Button", "x340 y36 w90", Strings.T("从窗口")).OnEvent("Click", (*) => this._NewLayerFromWindow())
+        this._Add("Button", "x435 y36 w65", Strings.T("重命名")).OnEvent("Click", (*) => this._RenameLayer())
+        this._Add("Button", "x505 y36 w60", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteLayer())
 
-        this._keymapList := this._gui.Add("ListView", "x20 y68 w560 h292 -Multi Grid", [Strings.T("按键"), Strings.T("功能")])
+        this._keymapList := this._Add("ListView", "x20 y68 w560 h292 -Multi Grid LV0x10000", [Strings.T("按键"), Strings.T("功能")])
         this._keymapList.ModifyCol(1, 120)
         this._keymapList.ModifyCol(2, 420)
         this._FillKeymap("Keymap")
 
-        this._gui.Add("Button", "x20 y370 w70", Strings.T("编辑")).OnEvent("Click", (*) => this._EditKeymap())
-        this._gui.Add("Button", "x100 y370 w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteKeymap())
-        this._gui.Add("Button", "x180 y370 w70", Strings.T("添加")).OnEvent("Click", (*) => this._AddKeymap())
-        this._find := this._gui.Add("Edit", "x260 y368 w170")
-        this._gui.Add("Button", "x435 y366 w60", Strings.T("查找")).OnEvent("Click", (*) => this._FindKeymap())
+        this._Add("Button", "x20 y370 w70", Strings.T("编辑")).OnEvent("Click", (*) => this._EditKeymap())
+        this._Add("Button", "x100 y370 w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteKeymap())
+        this._Add("Button", "x180 y370 w70", Strings.T("添加")).OnEvent("Click", (*) => this._AddKeymap())
+        this._find := this._Add("Edit", "x260 y368 w170")
+        this._Add("Button", "x435 y366 w60", Strings.T("查找")).OnEvent("Click", (*) => this._FindKeymap())
         this._removedLayers := []
     }
 
@@ -608,16 +760,16 @@ class SettingsGui {
 
     ; === Switch ===
     _BuildSwitch() {
-        this._tab.UseTab(3)
-        this._switchList := this._gui.Add("ListView", "x20 y40 w560 h280 -Multi Grid", [Strings.T("名称"), Strings.T("路径 / 匹配")])
+        this._BeginPage(3)
+        this._switchList := this._Add("ListView", "x20 y40 w560 h280 -Multi Grid LV0x10000", [Strings.T("名称"), Strings.T("路径 / 匹配")])
         this._switchList.ModifyCol(1, 120)
         this._switchList.ModifyCol(2, 420)
         for row in this._model.SwitchRows()
             this._switchList.Add(, row[1], row[2])
-        this._gui.Add("Button", "x20 y330 w80", Strings.T("选择窗口")).OnEvent("Click", (*) => this._PickWindow())
-        this._gui.Add("Button", "x110 y330 w70", Strings.T("编辑")).OnEvent("Click", (*) => this._EditSwitch())
-        this._gui.Add("Button", "x190 y330 w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteSwitch())
-        this._gui.Add("Button", "x270 y330 w70", Strings.T("测试")).OnEvent("Click", (*) => this._TestSwitch())
+        this._Add("Button", "x20 y330 w80", Strings.T("选择窗口")).OnEvent("Click", (*) => this._PickWindow())
+        this._Add("Button", "x110 y330 w70", Strings.T("编辑")).OnEvent("Click", (*) => this._EditSwitch())
+        this._Add("Button", "x190 y330 w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteSwitch())
+        this._Add("Button", "x270 y330 w70", Strings.T("测试")).OnEvent("Click", (*) => this._TestSwitch())
     }
 
     _PickWindow() {
@@ -1013,17 +1165,17 @@ class SettingsGui {
 
     ; === Managed ===
     _BuildManaged() {
-        this._tab.UseTab(4)
+        this._BeginPage(4)
         this._managedRows := this._model.ManagedRows()
-        this._managedList := this._gui.Add("ListView", "x20 y40 w560 h280 -Multi Grid", [Strings.T("名称"), Strings.T("类型"), Strings.T("详情")])
+        this._managedList := this._Add("ListView", "x20 y40 w560 h280 -Multi Grid LV0x10000", [Strings.T("名称"), Strings.T("类型"), Strings.T("详情")])
         this._managedList.ModifyCol(1, 140)
         this._managedList.ModifyCol(2, 90)
         this._managedList.ModifyCol(3, 320)
         this._FillManaged()
-        this._gui.Add("Button", "x20 y330 w70", Strings.T("添加")).OnEvent("Click", (*) => this._ManagedDialog(0))
-        this._gui.Add("Button", "x100 y330 w70", Strings.T("编辑")).OnEvent("Click", (*) => this._ManagedDialog(this._SelectedManagedIndex()))
-        this._gui.Add("Button", "x180 y330 w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteManaged())
-        this._gui.Add("Button", "x270 y330 w100", Strings.T("打开面板")).OnEvent("Click", (*) => this._commands["managedPanel"].Call())
+        this._Add("Button", "x20 y330 w70", Strings.T("添加")).OnEvent("Click", (*) => this._ManagedDialog(0))
+        this._Add("Button", "x100 y330 w70", Strings.T("编辑")).OnEvent("Click", (*) => this._ManagedDialog(this._SelectedManagedIndex()))
+        this._Add("Button", "x180 y330 w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteManaged())
+        this._Add("Button", "x270 y330 w100", Strings.T("打开面板")).OnEvent("Click", (*) => this._commands["managedPanel"].Call())
     }
 
     _FillManaged() {
@@ -1122,32 +1274,32 @@ class SettingsGui {
 
     ; === Trans ===
     _BuildTrans() {
-        this._tab.UseTab(5)
+        this._BeginPage(5)
         values := this._model.Trans()
         y := 40
-        this._gui.Add("Text", "x20 y" . y . " w120", Strings.T("源语言："))
-        srcEdit := this._gui.Add("Edit", "x150 y" . (y - 4) . " w100", values["SourceLanguage"])
+        this._Add("Text", "x20 y" . y . " w120", Strings.T("源语言："))
+        srcEdit := this._Add("Edit", "x150 y" . (y - 4) . " w100", values["SourceLanguage"])
         srcEdit.OnEvent("Change", (*) => this._MarkDirty())
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w120", Strings.T("目标语言："))
-        dstEdit := this._gui.Add("Edit", "x150 y" . (y - 4) . " w100", values["TargetLanguage"])
+        this._Add("Text", "x20 y" . y . " w120", Strings.T("目标语言："))
+        dstEdit := this._Add("Edit", "x150 y" . (y - 4) . " w100", values["TargetLanguage"])
         dstEdit.OnEvent("Change", (*) => this._MarkDirty())
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w120", Strings.T("MyMemory Key："))
-        keyEdit := this._gui.Add("Edit", "x150 y" . (y - 4) . " w250", values["MyMemoryKey"])
+        this._Add("Text", "x20 y" . y . " w120", Strings.T("MyMemory Key："))
+        keyEdit := this._Add("Edit", "x150 y" . (y - 4) . " w250", values["MyMemoryKey"])
         keyEdit.OnEvent("Change", (*) => this._MarkDirty())
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w120", Strings.T("缓存条数 (0 关闭)："))
-        cacheEdit := this._gui.Add("Edit", "x150 y" . (y - 4) . " w60", values["CacheSize"])
+        this._Add("Text", "x20 y" . y . " w120", Strings.T("缓存条数 (0 关闭)："))
+        cacheEdit := this._Add("Edit", "x150 y" . (y - 4) . " w60", values["CacheSize"])
         cacheEdit.OnEvent("Change", (*) => this._MarkDirty())
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w560", Strings.T("填邮箱可提高到 50000 字符/天；API key 在 mymemory.translated.net 申请。"))
+        this._Add("Text", "x20 y" . y . " w560", Strings.T("填邮箱可提高到 50000 字符/天；API key 在 mymemory.translated.net 申请。"))
         this._transControls := {Source: srcEdit, Target: dstEdit, KeyEdit: keyEdit, Cache: cacheEdit}
     }
 
     ; === AI ===
     _BuildAi() {
-        this._tab.UseTab(6)
+        this._BeginPage(6)
         values := this._model.Ai()
         this._aiRows := this._model.AiRows()
         ; Keep the first row below the tab header, like the other pages.
@@ -1158,50 +1310,50 @@ class SettingsGui {
         ; box with a separate themed caption so it stays readable and consistent.
         ; The empty-caption box needs width for its glyph; keep the caption
         ; outside that box so the two controls never overlap.
-        enabled := this._gui.Add("CheckBox", "x20 y" . y . " w32", "")
+        enabled := this._Add("CheckBox", "x20 y" . y . " w32", "")
         enabled.Value := values["Enabled"] ? 1 : 0
         enabled.OnEvent("Click", (*) => this._MarkDirty())
         UiDark.ThemeCheckBox(enabled)
-        enabledText := this._gui.Add("Text", "x60 y" . y . " w500", Strings.T("启用 AI（选中文本会发送到下面配置的服务）"))
+        enabledText := this._Add("Text", "x60 y" . y . " w500", Strings.T("启用 AI（选中文本会发送到下面配置的服务）"))
         enabledText.OnEvent("Click", (*) => (enabled.Value := enabled.Value ? 0 : 1, this._MarkDirty()))
 
         y += 32
-        this._gui.Add("Text", "x20 y" . y . " w70", "BaseUrl:")
-        baseEdit := this._gui.Add("Edit", "x95 y" . (y - 4) . " w300", values["BaseUrl"])
+        this._Add("Text", "x20 y" . y . " w70", "BaseUrl:")
+        baseEdit := this._Add("Edit", "x95 y" . (y - 4) . " w300", values["BaseUrl"])
         baseEdit.OnEvent("Change", (*) => this._MarkDirty())
-        this._gui.Add("Text", "x400 y" . y . " w50", Strings.T("模型："))
-        modelEdit := this._gui.Add("Edit", "x452 y" . (y - 4) . " w118", values["Model"])
+        this._Add("Text", "x400 y" . y . " w50", Strings.T("模型："))
+        modelEdit := this._Add("Edit", "x452 y" . (y - 4) . " w118", values["Model"])
         modelEdit.OnEvent("Change", (*) => this._MarkDirty())
 
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w70", "API Key:")
-        keyEdit := this._gui.Add("Edit", "x95 y" . (y - 4) . " w300", values["ApiKey"])
+        this._Add("Text", "x20 y" . y . " w70", "API Key:")
+        keyEdit := this._Add("Edit", "x95 y" . (y - 4) . " w300", values["ApiKey"])
         keyEdit.OnEvent("Change", (*) => this._MarkDirty())
-        this._gui.Add("Text", "x410 y" . y . " w150 c" . UiTheme.TextMuted, Strings.T("只保存在本机 INI"))
+        this._Add("Text", "x410 y" . y . " w150 c" . UiTheme.TextMuted, Strings.T("只保存在本机 INI"))
 
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w48", Strings.T("超时："))
-        timeoutEdit := this._gui.Add("Edit", "x70 y" . (y - 4) . " w45", values["Timeout"])
+        this._Add("Text", "x20 y" . y . " w48", Strings.T("超时："))
+        timeoutEdit := this._Add("Edit", "x70 y" . (y - 4) . " w45", values["Timeout"])
         timeoutEdit.OnEvent("Change", (*) => this._MarkDirty())
-        this._gui.Add("Text", "x120 y" . y . " w20", Strings.T("秒"))
-        this._gui.Add("Text", "x160 y" . y . " w70", Strings.T("最大输入："))
-        inputEdit := this._gui.Add("Edit", "x235 y" . (y - 4) . " w60", values["MaxInputChars"])
+        this._Add("Text", "x120 y" . y . " w20", Strings.T("秒"))
+        this._Add("Text", "x160 y" . y . " w70", Strings.T("最大输入："))
+        inputEdit := this._Add("Edit", "x235 y" . (y - 4) . " w60", values["MaxInputChars"])
         inputEdit.OnEvent("Change", (*) => this._MarkDirty())
-        this._gui.Add("Text", "x300 y" . y . " w30", Strings.T("字符"))
-        this._gui.Add("Text", "x345 y" . y . " w70", Strings.T("最大输出："))
-        tokensEdit := this._gui.Add("Edit", "x420 y" . (y - 4) . " w60", values["MaxTokens"])
+        this._Add("Text", "x300 y" . y . " w30", Strings.T("字符"))
+        this._Add("Text", "x345 y" . y . " w70", Strings.T("最大输出："))
+        tokensEdit := this._Add("Edit", "x420 y" . (y - 4) . " w60", values["MaxTokens"])
         tokensEdit.OnEvent("Change", (*) => this._MarkDirty())
-        this._gui.Add("Text", "x485 y" . y . " w40", "tokens")
+        this._Add("Text", "x485 y" . y . " w40", "tokens")
 
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w70", Strings.T("缓存条数："))
-        cacheEdit := this._gui.Add("Edit", "x95 y" . (y - 4) . " w50", values["CacheSize"])
+        this._Add("Text", "x20 y" . y . " w70", Strings.T("缓存条数："))
+        cacheEdit := this._Add("Edit", "x95 y" . (y - 4) . " w50", values["CacheSize"])
         cacheEdit.OnEvent("Change", (*) => this._MarkDirty())
-        this._gui.Add("Text", "x155 y" . y . " w100 c" . UiTheme.TextMuted, Strings.T("0 = 关闭"))
-        testBtn := this._gui.Add("Button", "x270 y" . (y - 4) . " w110", Strings.T("测试连接"))
+        this._Add("Text", "x155 y" . y . " w100 c" . UiTheme.TextMuted, Strings.T("0 = 关闭"))
+        testBtn := this._Add("Button", "x270 y" . (y - 4) . " w110", Strings.T("测试连接"))
         testBtn.OnEvent("Click", (*) => this._AiTestConnection())
         this._aiTestButton := testBtn
-        this._gui.Add("Button", "x390 y" . (y - 4) . " w100", Strings.T("清空缓存")).OnEvent("Click", (*) => this._ClearAiCache())
+        this._Add("Button", "x390 y" . (y - 4) . " w100", Strings.T("清空缓存")).OnEvent("Click", (*) => this._ClearAiCache())
 
         y += 30
         historyCount := 0
@@ -1211,31 +1363,31 @@ class SettingsGui {
                 historyCount := 0
             }
         }
-        this._aiHistoryLabel := this._gui.Add("Text", "x20 y" . y . " w180", Format(Strings.T("提示词历史：{} 条"), historyCount))
-        this._gui.Add("Button", "x210 y" . (y - 4) . " w140", Strings.T("清空提示词历史")).OnEvent("Click", (*) => this._ClearPromptHistory())
-        this._gui.Add("Text", "x370 y" . y . " w70", Strings.T("最多轮数："))
-        turnsEdit := this._gui.Add("Edit", "x442 y" . (y - 4) . " w42", values["MaxTurns"])
+        this._aiHistoryLabel := this._Add("Text", "x20 y" . y . " w180", Format(Strings.T("提示词历史：{} 条"), historyCount))
+        this._Add("Button", "x210 y" . (y - 4) . " w140", Strings.T("清空提示词历史")).OnEvent("Click", (*) => this._ClearPromptHistory())
+        this._Add("Text", "x370 y" . y . " w70", Strings.T("最多轮数："))
+        turnsEdit := this._Add("Edit", "x442 y" . (y - 4) . " w42", values["MaxTurns"])
         turnsEdit.OnEvent("Change", (*) => this._MarkDirty())
-        this._gui.Add("Text", "x490 y" . y . " w40 c" . UiTheme.TextMuted, "1-20")
+        this._Add("Text", "x490 y" . y . " w40 c" . UiTheme.TextMuted, "1-20")
         y += 30
-        this._gui.Add("Text", "x20 y" . y . " w540", Strings.T("动作（收藏优先，其余按文件顺序显示在 Caps+S 菜单）："))
+        this._Add("Text", "x20 y" . y . " w540", Strings.T("动作（收藏优先，其余按文件顺序显示在 Caps+S 菜单）："))
         y += 22
         listH := 80
-        this._aiList := this._gui.Add("ListView", "x20 y" . y . " w560 h" . listH . " -Multi Grid", [Strings.T("名称"), Strings.T("标签"), Strings.T("提示词")])
+        this._aiList := this._Add("ListView", "x20 y" . y . " w560 h" . listH . " -Multi Grid LV0x10000", [Strings.T("名称"), Strings.T("标签"), Strings.T("提示词")])
         this._aiList.ModifyCol(1, 110)
         this._aiList.ModifyCol(2, 90)
         this._aiList.ModifyCol(3, 350)
         this._FillAi()
 
         y += listH + 8
-        this._gui.Add("Button", "x20 y" . y . " w70", Strings.T("添加")).OnEvent("Click", (*) => this._AiDialog(0))
-        this._gui.Add("Button", "x100 y" . y . " w70", Strings.T("编辑")).OnEvent("Click", (*) => this._AiDialog(this._SelectedAiIndex()))
-        this._gui.Add("Button", "x180 y" . y . " w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteAi())
-        this._gui.Add("Button", "x270 y" . y . " w60", Strings.T("上移")).OnEvent("Click", (*) => this._MoveAi(-1))
-        this._gui.Add("Button", "x340 y" . y . " w60", Strings.T("下移")).OnEvent("Click", (*) => this._MoveAi(1))
+        this._Add("Button", "x20 y" . y . " w70", Strings.T("添加")).OnEvent("Click", (*) => this._AiDialog(0))
+        this._Add("Button", "x100 y" . y . " w70", Strings.T("编辑")).OnEvent("Click", (*) => this._AiDialog(this._SelectedAiIndex()))
+        this._Add("Button", "x180 y" . y . " w70", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteAi())
+        this._Add("Button", "x270 y" . y . " w60", Strings.T("上移")).OnEvent("Click", (*) => this._MoveAi(-1))
+        this._Add("Button", "x340 y" . y . " w60", Strings.T("下移")).OnEvent("Click", (*) => this._MoveAi(1))
 
         y += 32
-        this._gui.Add("Text", "x20 y" . y . " w560 c" . UiTheme.TextMuted, Strings.T("Caps+S 打开菜单，Caps+B 打开小助手；[Keymap] 里可改键。"))
+        this._Add("Text", "x20 y" . y . " w560 c" . UiTheme.TextMuted, Strings.T("Caps+S 打开菜单；在启动器里输入问题后按 Ctrl+Enter 直接问小助手，或选择“问 AI”候选行。"))
 
         this._aiControls := Map(
             "Enabled", enabled, "BaseUrl", baseEdit, "Model", modelEdit, "ApiKey", keyEdit,
@@ -1513,13 +1665,615 @@ class SettingsGui {
         return {Ok: true, Message: "", Value: values, Rows: rows}
     }
 
+    ; === Launcher extensions ===
+    _BuildLauncher() {
+        this._BeginPage(7)
+        this._launcherSnippetRows := this._model.SnippetRows()
+        this._launcherCommandRows := this._model.CustomCommandRows()
+        values := this._model.LauncherSettings()
+        pages := [[], [], [], []]
+        this._launcherSectionSelect := this._Add("Tab3", "x30 y44 w540 h34",
+            [Strings.T("文本片段"), Strings.T("自定义命令"), Strings.T("文件搜索"), Strings.T("剪贴板历史")])
+        this._launcherSectionSelect.UseTab()
+        this._launcherSectionSelect.OnEvent("Change", (*) => this._ShowLauncherSection(this._launcherSectionSelect.Value))
+
+        this._launcherSnippetList := this._Add("ListView", "x30 y80 w540 h188 -Multi Grid LV0x10000",
+            [Strings.T("ID"), Strings.T("标签"), Strings.T("别名"), Strings.T("正文"), Strings.T("快捷键"), Strings.T("状态")])
+        this._launcherSnippetList.ModifyCol(1, 72)
+        this._launcherSnippetList.ModifyCol(2, 100)
+        this._launcherSnippetList.ModifyCol(3, 112)
+        this._launcherSnippetList.ModifyCol(4, 120)
+        this._launcherSnippetList.ModifyCol(5, 88)
+        this._launcherSnippetList.ModifyCol(6, 48)
+        pages[1].Push(this._launcherSnippetList)
+        this._FillLauncherSnippets()
+        button := this._Add("Button", "x30 y278 w70", Strings.T("添加"))
+        button.OnEvent("Click", (*) => this._SnippetDialog(0))
+        pages[1].Push(button)
+        button := this._Add("Button", "x110 y278 w70", Strings.T("编辑"))
+        button.OnEvent("Click", (*) => this._EditSelectedSnippet())
+        pages[1].Push(button)
+        button := this._Add("Button", "x190 y278 w70", Strings.T("删除"))
+        button.OnEvent("Click", (*) => this._DeleteSelectedSnippet())
+        pages[1].Push(button)
+        button := this._Add("Button", "x270 y278 w105", Strings.T("设置快捷键"))
+        button.OnEvent("Click", (*) => this._LauncherShortcutDialogFor("Snippet"))
+        pages[1].Push(button)
+        button := this._Add("Button", "x385 y278 w105", Strings.T("清除快捷键"))
+        button.OnEvent("Click", (*) => this._ClearLauncherShortcut("Snippet"))
+        pages[1].Push(button)
+        pages[1].Push(this._Add("Text", "x30 y310 w540 c" . UiTheme.TextMuted, Strings.T("快捷键写法：Snippet(ID)。")))
+        pages[1].Push(this._Add("Text", "x30 y332 w540 c" . UiTheme.TextMuted,
+            Strings.T("正文支持多行及 {{date:格式}}、{{time:格式}}、{{datetime:格式}}、{{clipboard}}。")))
+
+        this._launcherCommandList := this._Add("ListView", "x30 y80 w540 h188 -Multi Grid LV0x10000",
+            [Strings.T("ID"), Strings.T("标签"), Strings.T("程序"), Strings.T("快捷键"), Strings.T("状态")])
+        this._launcherCommandList.ModifyCol(1, 72)
+        this._launcherCommandList.ModifyCol(2, 100)
+        this._launcherCommandList.ModifyCol(3, 200)
+        this._launcherCommandList.ModifyCol(4, 100)
+        this._launcherCommandList.ModifyCol(5, 68)
+        pages[2].Push(this._launcherCommandList)
+        this._FillLauncherCommands()
+        button := this._Add("Button", "x30 y278 w70", Strings.T("添加"))
+        button.OnEvent("Click", (*) => this._CommandDialog(0))
+        pages[2].Push(button)
+        button := this._Add("Button", "x110 y278 w70", Strings.T("编辑"))
+        button.OnEvent("Click", (*) => this._EditSelectedCommand())
+        pages[2].Push(button)
+        button := this._Add("Button", "x190 y278 w70", Strings.T("删除"))
+        button.OnEvent("Click", (*) => this._DeleteSelectedCommand())
+        pages[2].Push(button)
+        button := this._Add("Button", "x270 y278 w105", Strings.T("设置快捷键"))
+        button.OnEvent("Click", (*) => this._LauncherShortcutDialogFor("LauncherCommand"))
+        pages[2].Push(button)
+        button := this._Add("Button", "x385 y278 w105", Strings.T("清除快捷键"))
+        button.OnEvent("Click", (*) => this._ClearLauncherShortcut("LauncherCommand"))
+        pages[2].Push(button)
+        pages[2].Push(this._Add("Text", "x30 y310 w540 c" . UiTheme.TextMuted, Strings.T("快捷键写法：LauncherCommand(ID)。")))
+        pages[2].Push(this._Add("Text", "x30 y332 w540 c" . UiTheme.TextMuted,
+            Strings.T("参数支持 {{date:格式}}、{{time:格式}}、{{datetime:格式}}、{{clipboard}}，不经过 shell。")))
+
+        fileEnabled := this._Add("CheckBox", "x30 y80 w32", "")
+        fileEnabled.Value := values["FileEnabled"] ? 1 : 0
+        fileEnabled.OnEvent("Click", (*) => this._MarkDirty())
+        UiDark.ThemeCheckBox(fileEnabled)
+        pages[3].Push(fileEnabled)
+        fileEnabledLabel := this._Add("Text", "x70 y80 w480", Strings.T("启用文件名搜索"))
+        fileEnabledLabel.OnEvent("Click", (*) => (fileEnabled.Value := fileEnabled.Value ? 0 : 1, this._MarkDirty()))
+        pages[3].Push(fileEnabledLabel)
+        y := 112
+        pages[3].Push(this._Add("Text", "x30 y" . y . " w540", Strings.T("索引目录（; 分隔；留空 = 桌面、文档、下载）：")))
+        y += 22
+        dirsEdit := this._Add("Edit", "x30 y" . y . " w540 -Multi -Wrap", values["FileDirs"])
+        dirsEdit.OnEvent("Change", (*) => this._MarkDirty())
+        pages[3].Push(dirsEdit)
+        y += 38
+        pages[3].Push(this._Add("Text", "x30 y" . y . " w540", Strings.T("排除目录（; 分隔；可写目录名或完整路径）：")))
+        y += 22
+        excludeEdit := this._Add("Edit", "x30 y" . y . " w540 -Multi -Wrap", values["FileExclude"])
+        excludeEdit.OnEvent("Change", (*) => this._MarkDirty())
+        pages[3].Push(excludeEdit)
+        y += 36
+        this._launcherFileStatus := this._Add("Text", "x30 y" . y . " w540", "")
+        pages[3].Push(this._launcherFileStatus)
+        y += 30
+        button := this._Add("Button", "x30 y" . y . " w90", Strings.T("重建索引"))
+        button.OnEvent("Click", (*) => this._OnRebuildFileIndex())
+        pages[3].Push(button)
+        button := this._Add("Button", "x130 y" . y . " w90", Strings.T("刷新状态"))
+        button.OnEvent("Click", (*) => this._RefreshLauncherStatus())
+        pages[3].Push(button)
+        y += 32
+        pages[3].Push(this._Add("Text", "x30 y" . y . " w540 c" . UiTheme.TextMuted, Strings.T("重建期间仍可搜索上一版索引；重建前会保存当前设置。")))
+        y += 22
+        pages[3].Push(this._Add("Text", "x30 y" . y . " w540 c" . UiTheme.TextMuted,
+            Strings.T("文件名搜索支持 ext:pdf,docx 和 in:Downloads 过滤器；带空格的值可用引号。")))
+        this._launcherFileControls := {Enabled: fileEnabled, Dirs: dirsEdit, Exclude: excludeEdit}
+
+        clipEnabled := this._Add("CheckBox", "x30 y80 w32", "")
+        clipEnabled.Value := values["ClipEnabled"] ? 1 : 0
+        clipEnabled.OnEvent("Click", (*) => this._MarkDirty())
+        UiDark.ThemeCheckBox(clipEnabled)
+        pages[4].Push(clipEnabled)
+        clipEnabledLabel := this._Add("Text", "x70 y80 w480", Strings.T("启用剪贴板历史记录"))
+        clipEnabledLabel.OnEvent("Click", (*) => (clipEnabled.Value := clipEnabled.Value ? 0 : 1, this._MarkDirty()))
+        pages[4].Push(clipEnabledLabel)
+        y := 112
+        pages[4].Push(this._Add("Text", "x30 y" . y . " w100", Strings.T("最多保留：")))
+        clipLimit := this._Add("Edit", "x130 y" . (y - 4) . " w60", values["ClipLimit"])
+        clipLimit.OnEvent("Change", (*) => this._MarkDirty())
+        pages[4].Push(clipLimit)
+        pages[4].Push(this._Add("Text", "x200 y" . y . " w90 c" . UiTheme.TextMuted, "5-500"))
+        y += 32
+        this._launcherClipStatus := this._Add("Text", "x30 y" . y . " w540", "")
+        pages[4].Push(this._launcherClipStatus)
+        y += 32
+        this._launcherClipPauseBtn := this._Add("Button", "x30 y" . y . " w100", Strings.T("暂停记录"))
+        this._launcherClipPauseBtn.OnEvent("Click", (*) => this._ToggleClipboardHistoryPause())
+        pages[4].Push(this._launcherClipPauseBtn)
+        button := this._Add("Button", "x140 y" . y . " w100", Strings.T("清空历史"))
+        button.OnEvent("Click", (*) => this._ClearClipboardFromSettings())
+        pages[4].Push(button)
+        button := this._Add("Button", "x250 y" . y . " w100", Strings.T("清空收藏"))
+        button.OnEvent("Click", (*) => this._ClearClipboardFavoritesFromSettings())
+        pages[4].Push(button)
+        y += 34
+        pages[4].Push(this._Add("Text", "x30 y" . y . " w540 c" . UiTheme.TextMuted,
+            Strings.T("暂停只停止新增记录（重启后恢复）；收藏不占普通上限，清空历史时保留。")))
+        this._launcherClipControls := {Enabled: clipEnabled, Limit: clipLimit}
+
+        this._launcherPageControls := pages
+        this._ShowLauncherSection(this._launcherSectionSelect.Value)
+        this._RefreshLauncherStatus()
+    }
+
+    _ShowLauncherSection(index) {
+        if not IsObject(this._launcherPageControls)
+            return
+        if (this._activePage = 7 and this._launcherShortcutsStale)
+            this._RefreshLauncherShortcutColumns()
+        active := this._activePage = 7
+        for pageIndex, controls in this._launcherPageControls {
+            for ctrl in controls
+                ctrl.Visible := active and pageIndex = index
+        }
+    }
+
+    _UpdateLauncherVisibility() {
+        if not IsObject(this._launcherPageControls) or not IsObject(this._launcherSectionSelect)
+            return
+        this._ShowLauncherSection(this._launcherSectionSelect.Value)
+    }
+
+    _FillLauncherSnippets() {
+        this._launcherSnippetList.Delete()
+        for row in this._launcherSnippetRows {
+            preview := TextUtil.Truncate(RegExReplace(row[4], "\s+", " "), 36)
+            this._launcherSnippetList.Add(, row[1], row[2], row[3], preview,
+                this._LauncherShortcutLabel("Snippet", row[1]),
+                row[5] ? Strings.T("启用") : Strings.T("停用"))
+        }
+    }
+
+    _FillLauncherCommands() {
+        this._launcherCommandList.Delete()
+        for row in this._launcherCommandRows {
+            program := TextUtil.Truncate(row[4], 38)
+            this._launcherCommandList.Add(, row[1], row[2], program,
+                this._LauncherShortcutLabel("LauncherCommand", row[1]),
+                row[8] ? Strings.T("启用") : Strings.T("停用"))
+        }
+    }
+
+    _LauncherBaseKeymapRows() {
+        if (this._keymapLayer = "Keymap")
+            this._keymapPending["Keymap"] := this._ReadKeymap()
+        if not this._keymapPending.Has("Keymap")
+            this._keymapPending["Keymap"] := this._model.KeymapRows("Keymap")
+        return this._keymapPending["Keymap"]
+    }
+
+    _LauncherShortcutLabel(adapter, id) {
+        keys := LauncherShortcuts.Keys(this._LauncherBaseKeymapRows(), adapter, id)
+        if (keys.Length = 0)
+            return Strings.T("未设置")
+        label := ""
+        for key in keys {
+            if (label != "")
+                label .= " / "
+            label .= key
+        }
+        return label
+    }
+
+    _SetLauncherBaseKeymapRows(rows) {
+        this._keymapPending["Keymap"] := rows
+        if (this._keymapLayer = "Keymap")
+            this._FillKeymap("Keymap")
+    }
+
+    _RefreshLauncherShortcutColumns() {
+        this._launcherShortcutsStale := false
+        if not IsObject(this._launcherSnippetList) or not IsObject(this._launcherCommandList)
+            return
+        si := this._SelectedLauncherSnippetIndex()
+        ci := this._SelectedLauncherCommandIndex()
+        this._FillLauncherSnippets()
+        this._FillLauncherCommands()
+        if (si > 0 and si <= this._launcherSnippetRows.Length)
+            this._launcherSnippetList.Modify(si, "Select Vis")
+        if (ci > 0 and ci <= this._launcherCommandRows.Length)
+            this._launcherCommandList.Modify(ci, "Select Vis")
+    }
+
+    _LauncherShortcutDialogFor(adapter) {
+        isSnippet := adapter = "Snippet"
+        index := isSnippet ? this._SelectedLauncherSnippetIndex() : this._SelectedLauncherCommandIndex()
+        if (index = 0) {
+            this._Status(Strings.T("请先选择一个条目"))
+            return
+        }
+        row := isSnippet ? this._launcherSnippetRows[index] : this._launcherCommandRows[index]
+        id := row[1]
+        title := row[2] != "" ? row[2] : id
+        keys := LauncherShortcuts.Keys(this._LauncherBaseKeymapRows(), adapter, id)
+        initial := keys.Length > 0 ? keys[1] : ""
+        dialog := this._OwnedDialog(Strings.T("设置快捷键"))
+        dialog.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
+        dialog.Add("Text", "x10 y10 w460", Format(Strings.T("为“{}”设置基础层快捷键："), title))
+        dialog.Add("Text", "x10 y42 w70", Strings.T("快捷键："))
+        keyEdit := dialog.Add("Edit", "x85 y40 w240", initial)
+        capture := dialog.Add("Button", "x335 y38 w110", Strings.T("按键捕获"))
+        capture.OnEvent("Click", (*) => this._CaptureShortcutKey(keyEdit, capture))
+        dialog.Add("Text", "x10 y74 w460 c" . UiTheme.TextMuted,
+            Strings.T("会替换该条目在基础层 [Keymap] 的快捷键；应用专用覆盖和其他动作不受影响。"))
+        status := dialog.Add("Edit", "x10 y116 w460 h32 ReadOnly c" . UiTheme.TextError, "")
+        dialog.Add("Button", "x310 y158 w70 Default", Strings.T("确定")).OnEvent("Click",
+            (*) => this._SaveShortcutDialog(dialog, adapter, id, keyEdit.Value, status))
+        dialog.Add("Button", "x390 y158 w70", Strings.T("取消")).OnEvent("Click",
+            (*) => (this._CancelShortcutCapture(), dialog.Destroy()))
+        dialog.OnEvent("Escape", (*) => (this._CancelShortcutCapture(), dialog.Destroy()))
+        dialog.OnEvent("Close", (*) => this._CancelShortcutCapture())
+        this._ShowOwned(dialog, 480, 210)
+        keyEdit.Focus()
+    }
+
+    _CaptureShortcutKey(edit, button) {
+        if not IsObject(this._input) {
+            button.Text := Strings.T("不可用")
+            return
+        }
+        button.Text := Strings.T("请按键...")
+        this._input.CaptureNext(this._OnShortcutKeyCaptured.Bind(this, edit, button))
+    }
+
+    _OnShortcutKeyCaptured(edit, button, key) {
+        edit.Value := key
+        button.Text := Strings.T("按键捕获")
+    }
+
+    _CancelShortcutCapture() {
+        if IsObject(this._input)
+            try this._input.CancelCapture()
+    }
+
+    _SaveShortcutDialog(dialog, adapter, id, key, status) {
+        outcome := LauncherShortcuts.Set(this._LauncherBaseKeymapRows(), adapter, id, key)
+        if not outcome.Ok {
+            status.Value := outcome.Message
+            return
+        }
+        errors := this._model.ValidateKeymap(Map("Keymap", outcome.Rows))
+        if (errors.Length > 0) {
+            status.Value := errors[1]
+            return
+        }
+        this._SetLauncherBaseKeymapRows(outcome.Rows)
+        this._CancelShortcutCapture()
+        dialog.Destroy()
+        this._MarkDirty()
+        this._RefreshLauncherShortcutColumns()
+    }
+
+    _ClearLauncherShortcut(adapter) {
+        isSnippet := adapter = "Snippet"
+        index := isSnippet ? this._SelectedLauncherSnippetIndex() : this._SelectedLauncherCommandIndex()
+        if (index = 0) {
+            this._Status(Strings.T("请先选择一个条目"))
+            return
+        }
+        row := isSnippet ? this._launcherSnippetRows[index] : this._launcherCommandRows[index]
+        outcome := LauncherShortcuts.Clear(this._LauncherBaseKeymapRows(), adapter, row[1])
+        if (outcome.Removed = 0) {
+            this._Status(Strings.T("该条目没有基础层快捷键"))
+            return
+        }
+        this._SetLauncherBaseKeymapRows(outcome.Rows)
+        this._MarkDirty()
+        this._RefreshLauncherShortcutColumns()
+        this._Status(Strings.T("已清除快捷键（保存设置后生效）"))
+    }
+
+    _CloneLauncherRows(rows) {
+        copy := []
+        for row in rows
+            copy.Push(row.Clone())
+        return copy
+    }
+
+    _SelectedLauncherSnippetIndex() {
+        return IsObject(this._launcherSnippetList) ? this._launcherSnippetList.GetNext() : 0
+    }
+
+    _SelectedLauncherCommandIndex() {
+        return IsObject(this._launcherCommandList) ? this._launcherCommandList.GetNext() : 0
+    }
+
+    _EditSelectedSnippet() {
+        index := this._SelectedLauncherSnippetIndex()
+        if (index > 0)
+            this._SnippetDialog(index)
+    }
+
+    _DeleteSelectedSnippet() {
+        index := this._SelectedLauncherSnippetIndex()
+        if (index = 0)
+            return
+        this._launcherSnippetRows.RemoveAt(index)
+        this._FillLauncherSnippets()
+        this._MarkDirty()
+    }
+
+    _EditSelectedCommand() {
+        index := this._SelectedLauncherCommandIndex()
+        if (index > 0)
+            this._CommandDialog(index)
+    }
+
+    _DeleteSelectedCommand() {
+        index := this._SelectedLauncherCommandIndex()
+        if (index = 0)
+            return
+        this._launcherCommandRows.RemoveAt(index)
+        this._FillLauncherCommands()
+        this._MarkDirty()
+    }
+
+    _SnippetDialog(index) {
+        isNew := index = 0
+        row := isNew ? ["", "", "", "", 1] : this._launcherSnippetRows[index]
+        dialog := this._OwnedDialog(Strings.T("文本片段"))
+        dialog.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
+        y := 10
+        dialog.Add("Text", "x10 y" . y . " w70", "ID:")
+        idEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[1])
+        if not isNew
+            idEdit.Opt("+ReadOnly")
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w70", Strings.T("标签："))
+        labelEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[2])
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w70", Strings.T("别名："))
+        aliasEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[3])
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w70", Strings.T("正文："))
+        textEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545 h124 Multi VScroll")
+        textEdit.Value := row[4]
+        y += 132
+        dialog.Add("Text", "x85 y" . y . " w545 c" . UiTheme.TextMuted,
+            Strings.T("支持多行、\n \t \\ 转义，以及 {{date:格式}}、{{time:格式}}、{{datetime:格式}}、{{clipboard}}。"))
+        y += 22
+        enabledBox := dialog.Add("CheckBox", "x85 y" . y . " w32", "")
+        enabledBox.Value := row[5] ? 1 : 0
+        UiDark.ThemeCheckBox(enabledBox)
+        enabledLabel := dialog.Add("Text", "x125 y" . y . " w200", Strings.T("启用"))
+        enabledLabel.OnEvent("Click", (*) => enabledBox.Value := enabledBox.Value ? 0 : 1)
+        y += 28
+        status := dialog.Add("Edit", "x10 y" . y . " w620 h32 ReadOnly c" . UiTheme.TextError, "")
+        y += 40
+        dialog.Add("Button", "x470 y" . y . " w70 Default", Strings.T("确定")).OnEvent("Click",
+            (*) => this._SaveSnippetDialog(dialog, index,
+                [idEdit.Value, labelEdit.Value, aliasEdit.Value, textEdit.Value, enabledBox.Value], status))
+        dialog.Add("Button", "x550 y" . y . " w70", Strings.T("取消")).OnEvent("Click", (*) => dialog.Destroy())
+        dialog.OnEvent("Escape", (*) => dialog.Destroy())
+        this._ShowOwned(dialog, 640, y + 34)
+        if isNew
+            idEdit.Focus()
+        else
+            labelEdit.Focus()
+    }
+
+    _SaveSnippetDialog(dialog, index, candidate, status) {
+        normalized := [Trim(candidate[1]), Trim(candidate[2]), Trim(candidate[3]),
+            candidate[4], candidate[5] ? 1 : 0]
+        test := this._CloneLauncherRows(this._launcherSnippetRows)
+        if (index > 0)
+            test[index] := normalized
+        else
+            test.Push(normalized)
+        errors := this._model.ValidateSnippets(test)
+        if (errors.Length > 0) {
+            status.Value := errors[1]
+            return
+        }
+        this._launcherSnippetRows := test
+        this._FillLauncherSnippets()
+        this._MarkDirty()
+        dialog.Destroy()
+    }
+
+    _CommandDialog(index) {
+        isNew := index = 0
+        row := isNew ? ["", "", "", "", "", "", 0, 1] : this._launcherCommandRows[index]
+        dialog := this._OwnedDialog(Strings.T("自定义命令"))
+        dialog.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
+        y := 10
+        dialog.Add("Text", "x10 y" . y . " w70", "ID:")
+        idEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[1])
+        if not isNew
+            idEdit.Opt("+ReadOnly")
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w70", Strings.T("标签："))
+        labelEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[2])
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w70", Strings.T("别名："))
+        aliasEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[3])
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w70", Strings.T("程序："))
+        programEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[4])
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w70", Strings.T("参数："))
+        argsEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[5])
+        y += 28
+        dialog.Add("Text", "x10 y" . y . " w70", Strings.T("工作目录："))
+        dirEdit := dialog.Add("Edit", "x85 y" . (y - 2) . " w545", row[6])
+        y += 28
+        dialog.Add("Text", "x85 y" . y . " w545 c" . UiTheme.TextMuted,
+            Strings.T("程序名或完整路径；参数支持日期时间与 {{clipboard}} 占位符，不经过 shell。"))
+        y += 24
+        runAsBox := dialog.Add("CheckBox", "x85 y" . y . " w32", "")
+        runAsBox.Value := row[7] ? 1 : 0
+        UiDark.ThemeCheckBox(runAsBox)
+        runAsLabel := dialog.Add("Text", "x125 y" . y . " w180", Strings.T("以管理员身份运行"))
+        runAsLabel.OnEvent("Click", (*) => runAsBox.Value := runAsBox.Value ? 0 : 1)
+        enabledBox := dialog.Add("CheckBox", "x320 y" . y . " w32", "")
+        enabledBox.Value := row[8] ? 1 : 0
+        UiDark.ThemeCheckBox(enabledBox)
+        enabledLabel := dialog.Add("Text", "x360 y" . y . " w150", Strings.T("启用"))
+        enabledLabel.OnEvent("Click", (*) => enabledBox.Value := enabledBox.Value ? 0 : 1)
+        y += 28
+        status := dialog.Add("Edit", "x10 y" . y . " w620 h32 ReadOnly c" . UiTheme.TextError, "")
+        y += 40
+        dialog.Add("Button", "x470 y" . y . " w70 Default", Strings.T("确定")).OnEvent("Click",
+            (*) => this._SaveCommandDialog(dialog, index,
+                [idEdit.Value, labelEdit.Value, aliasEdit.Value, programEdit.Value,
+                    argsEdit.Value, dirEdit.Value, runAsBox.Value, enabledBox.Value], status))
+        dialog.Add("Button", "x550 y" . y . " w70", Strings.T("取消")).OnEvent("Click", (*) => dialog.Destroy())
+        dialog.OnEvent("Escape", (*) => dialog.Destroy())
+        this._ShowOwned(dialog, 640, y + 34)
+        if isNew
+            idEdit.Focus()
+        else
+            labelEdit.Focus()
+    }
+
+    _SaveCommandDialog(dialog, index, candidate, status) {
+        normalized := [Trim(candidate[1]), Trim(candidate[2]), Trim(candidate[3]),
+            Trim(candidate[4]), Trim(candidate[5]), Trim(candidate[6]),
+            candidate[7] ? 1 : 0, candidate[8] ? 1 : 0]
+        test := this._CloneLauncherRows(this._launcherCommandRows)
+        if (index > 0)
+            test[index] := normalized
+        else
+            test.Push(normalized)
+        errors := this._model.ValidateCustomCommands(test)
+        if (errors.Length > 0) {
+            status.Value := errors[1]
+            return
+        }
+        this._launcherCommandRows := test
+        this._FillLauncherCommands()
+        this._MarkDirty()
+        dialog.Destroy()
+    }
+
+    _CollectLauncherFile() {
+        return Map(
+            "FileEnabled", this._launcherFileControls.Enabled.Value ? 1 : 0,
+            "FileDirs", this._launcherFileControls.Dirs.Value,
+            "FileExclude", this._launcherFileControls.Exclude.Value
+        )
+    }
+
+    _CollectLauncherClipboard() {
+        raw := Trim(this._launcherClipControls.Limit.Value)
+        if not RegExMatch(raw, "^\d+$") or Integer(raw) < 5 or Integer(raw) > 500
+            return {Ok: false, Message: Strings.T("剪贴板历史条数必须是 5-500")}
+        return {Ok: true, Message: "", Value: Map(
+            "ClipEnabled", this._launcherClipControls.Enabled.Value ? 1 : 0,
+            "ClipLimit", Integer(raw)
+        )}
+    }
+
+    _RefreshLauncherStatus() {
+        if IsObject(this._launcherFileStatus) {
+            text := this._LauncherFileStatusText()
+            if (this._launcherFileStatus.Value != text)
+                this._launcherFileStatus.Value := text
+        }
+        if IsObject(this._launcherClipStatus) {
+            text := this._LauncherClipStatusText()
+            if (this._launcherClipStatus.Value != text)
+                this._launcherClipStatus.Value := text
+        }
+        if IsObject(this._launcherClipPauseBtn) {
+            paused := IsObject(this._clipboardHistory) and this._clipboardHistory.Paused()
+            label := paused ? Strings.T("恢复记录") : Strings.T("暂停记录")
+            if (this._launcherClipPauseBtn.Text != label)
+                this._launcherClipPauseBtn.Text := label
+        }
+    }
+
+    _LauncherFileStatusText() {
+        if not IsObject(this._launcherFileIndex)
+            return Strings.T("文件索引不可用")
+        if not this._model.Config().Get("FileSearch", "Enabled")
+            return Strings.T("文件搜索已关闭")
+        state := this._launcherFileIndex.State()
+        if (state = "scanning")
+            return Format(Strings.T("正在建立索引：已扫描 {} 项；目前可搜索 {} 项"),
+                this._launcherFileIndex.PendingCount(), this._launcherFileIndex.EntryCount())
+        if (state = "ready") {
+            text := Format(Strings.T("索引已就绪：{} 项"), this._launcherFileIndex.EntryCount())
+            stamp := this._launcherFileIndex.LastReadyText()
+            if (stamp != "")
+                text .= " · " . Format(Strings.T("更新于 {}"), stamp)
+            return text
+        }
+        return Strings.T("索引尚未建立")
+    }
+
+    _LauncherClipStatusText() {
+        if not IsObject(this._clipboardHistory)
+            return Strings.T("剪贴板历史不可用")
+        if not this._model.Config().Get("ClipboardHistory", "Enabled")
+            return Strings.T("剪贴板历史已关闭")
+        if this._clipboardHistory.Paused()
+            text := Format(Strings.T("记录已暂停（重启后恢复）：{} 条"), this._clipboardHistory.Count())
+        else
+            text := Format(Strings.T("正在记录：{} 条（上限 {} 条）"), this._clipboardHistory.Count(),
+                this._model.Config().Get("ClipboardHistory", "Limit"))
+        if this._clipboardHistory.FavoriteCount() > 0
+            text .= " · " . Format(Strings.T("收藏 {} 条"), this._clipboardHistory.FavoriteCount())
+        return text
+    }
+
+    _ToggleClipboardHistoryPause() {
+        if not IsObject(this._clipboardHistory)
+            return
+        paused := this._clipboardHistory.TogglePause()
+        this._RefreshLauncherStatus()
+        if paused
+            this._Status(Strings.T("已暂停剪贴板记录（重启后恢复）"))
+        else
+            this._Status(Strings.T("已恢复剪贴板记录"))
+    }
+
+    _ClearClipboardFromSettings() {
+        if not IsObject(this._clipboardHistory)
+            return
+        this._clipboardHistory.Clear()
+        this._RefreshLauncherStatus()
+        this._Status(Strings.T("已清空剪贴板历史（收藏保留）"))
+    }
+
+    _ClearClipboardFavoritesFromSettings() {
+        if not IsObject(this._clipboardHistory)
+            return
+        this._clipboardHistory.ClearFavorites()
+        this._RefreshLauncherStatus()
+        this._Status(Strings.T("已清空收藏的剪贴板文本"))
+    }
+
+    _OnRebuildFileIndex() {
+        if not IsObject(this._launcherFileIndex)
+            return
+        if not this._OnSave()
+            return
+        if this._commands.Has("rebuildFileIndex")
+            this._commands["rebuildFileIndex"].Call()
+        this._RefreshLauncherStatus()
+    }
+
     ; === Save / import / export ===
     _OnSave(*) {
         oldLanguage := this._model.Config().Get("Basic", "Language")
+        oldTheme := this._model.Config().Get("Basic", "Theme")
         if (this._HasExternalChange()) {
             if not UiDialog.Confirm(Strings.T("Settings.ini 在窗口打开后已被外部修改。") . "`n`n" . Strings.T("要用本窗口的值覆盖它吗？"), Strings.T("Capslock2 设置"), this._gui.Hwnd) {
                 this._Status(Strings.T("保存已取消：请重载或重开窗口读取外部修改"))
-                return
+                return false
             }
         }
         ; AI is opt-in and sends the selection to a third-party service, so the
@@ -1530,7 +2284,7 @@ class SettingsGui {
                 this._aiControls["Enabled"].Value := 0
                 this._Status(Strings.T("已取消启用 AI"))
                 this._MarkDirty()
-                return
+                return false
             }
             ; Show the seeded actions immediately instead of an empty list.
             if (this._aiRows.Length = 0) {
@@ -1541,7 +2295,7 @@ class SettingsGui {
         message := this._ApplyPending(this._model)
         if (message != "") {
             this._Status(Strings.T("未保存：") . message)
-            return
+            return false
         }
 
         saved := this._model.Save()
@@ -1550,10 +2304,13 @@ class SettingsGui {
             ; failed save; reload the old values before showing the error.
             this._model.Config().Reload()
             this._Status(Strings.T("保存失败：") . saved.Failure.Message)
-            return
+            return false
         }
         this._dirty := false
+        if IsObject(this._gui) and this._baseTitle != ""
+            try WinSetTitle(this._baseTitle, "ahk_id " . this._gui.Hwnd)
         this._commands["reload"].Call()
+        this._RefreshLauncherStatus()
         this._openedContent := this._ConfigText()
         this._reporter.Info(Strings.T("设置已保存"))
         this._Status(Strings.T("已保存"))
@@ -1564,9 +2321,17 @@ class SettingsGui {
             this._Status(Strings.T("界面语言已切换：重载脚本后适配器帮助等文本才会完全更新。"))
             if UiDialog.Confirm(Strings.T("界面语言已切换。现在重载脚本以完全生效？"), Strings.T("Capslock2 设置"), this._gui.Hwnd) {
                 this._commands["reloadScript"].Call()
-                return
+                return true
             }
         }
+        if (this._model.Config().Get("Basic", "Theme") != oldTheme) {
+            this._Status(Strings.T("界面主题已切换：重载脚本后全部窗口才会统一使用新主题。"))
+            if UiDialog.Confirm(Strings.T("界面主题已切换。现在重载脚本以完全生效？"), Strings.T("Capslock2 设置"), this._gui.Hwnd) {
+                this._commands["reloadScript"].Call()
+                return true
+            }
+        }
+        return true
     }
 
     ; Validates the controls and applies them to the given model. Returns ""
@@ -1596,6 +2361,17 @@ class SettingsGui {
         if (aiErrors.Length > 0)
             return aiErrors[1]
 
+        launcherClip := this._CollectLauncherClipboard()
+        if not launcherClip.Ok
+            return launcherClip.Message
+        snippetErrors := this._model.ValidateSnippets(this._launcherSnippetRows)
+        if (snippetErrors.Length > 0)
+            return snippetErrors[1]
+        commandErrors := this._model.ValidateCustomCommands(this._launcherCommandRows)
+        if (commandErrors.Length > 0)
+            return commandErrors[1]
+        launcherFile := this._CollectLauncherFile()
+
         model.ApplyBasic(collected.Value)
         model.ApplyTrans(Map(
             "SourceLanguage", this._transControls.Source.Value,
@@ -1604,6 +2380,10 @@ class SettingsGui {
             "CacheSize", Integer(cacheRaw)
         ))
         model.ApplyAi(ai.Value, ai.Rows)
+        model.ApplySnippets(this._launcherSnippetRows)
+        model.ApplyCustomCommands(this._launcherCommandRows)
+        model.ApplyFileSearch(launcherFile)
+        model.ApplyClipboardHistory(launcherClip.Value)
         for layer, rows in this._keymapPending
             model.ApplyKeymap(layer, rows)
 
@@ -1653,6 +2433,7 @@ class SettingsGui {
         basics["ShortPress"] := shortValue
         basics["PanicHotkey"] := SettingsGui.PanicMode(this._basic.Panic)
         basics["Language"] := SettingsGui.LanguageMode(this._basic.Language)
+        basics["Theme"] := SettingsGui.ThemeMode(this._basic.Theme)
         basics["MsgLevel"] := SettingsGui.MsgLevel(this._basic.Level)
         return {Ok: true, Message: "", Value: basics}
     }

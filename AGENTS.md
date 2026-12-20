@@ -6,18 +6,19 @@ This file is the working agreement for agents and contributors. `docs/architectu
 
 ## Requirements and commands
 
-AutoHotkey **v2.0.33+** (CI pins 2.0.33). No build step.
+AutoHotkey **v2.0.33+** (CI pins 2.0.33). Source runs interpret directly; release builds additionally compile a portable EXE with Ahk2Exe.
 
 ```powershell
 # Syntax check (exit 0 = ok)
 & "$env:ProgramFiles\AutoHotkey\v2\AutoHotkey64.exe" /validate .\capslock2.ahk
 
-# Full suite: /validate + 34 unit tests + 4 structural gates = 39 checks.
+# Full suite: /validate + 40 unit tests + 4 structural gates = 45 checks.
 # Fails on any "==> Warning:" line. Run after every change.
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
 
-# Portable release zip (runs the suite unless -SkipTests). Never tags or pushes.
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.2.0
+# Script zip + standalone EXE (runs the suite unless -SkipTests; -SkipExe for script only).
+# First EXE build fetches the pinned Ahk2Exe through tools/get-ahk2exe.ps1. Never tags or pushes.
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.3.0
 ```
 
 - **Entry point:** `capslock2.ahk` — directives, hooks, `#Include lib\bootstrap.ahk`, `App().Start()`.
@@ -43,8 +44,8 @@ A modal error box steals focus and blocks the desktop. This applies to probes, t
 |---|---|
 | `core/` | Pure logic: `Result`/`Failure`, schema, keymap parsing, registry, paths, JSON |
 | `platform/` | Windows/AHK side effects: clipboard, process, window, WinHTTP, InputHook, autostart |
-| `services/` | Config store/watcher, keymap, Caps state machine, input facade, managed, translate, AI, Python |
-| `ui/` | `strings*`, tray, settings model/GUI and dialogs, diagnostics, about, managed panel, result popup, AI chat popup, AI action menu |
+| `services/` | Config store/watcher, keymap, Caps state machine, input facade, managed, translate, AI, Python, launcher search/app catalog |
+| `ui/` | `strings*`, tray, settings model/GUI and dialogs, diagnostics, about, managed panel, result popup, AI Markdown/RTF chat popup, AI action menu, Caps launcher |
 | `app/` | `TaskHost`, `HotkeyBinder`, built-in adapters, `App` composition root |
 
 Contracts worth preserving:
@@ -85,12 +86,13 @@ Schema defaults/types live in `ConfigSchema`; `Get("Basic", "DoubleTapMs")` retu
 ## Privacy and safety
 
 - Translation sends the selected text to MyMemory over HTTPS and caps requests at 500 UTF-8 bytes. Classic `Edit` controls are read with native messages (no clipboard); password fields are refused. Other apps fall back to the clipboard.
-- There is no telemetry. Do not add network calls beyond the documented translation and AI paths without updating README/FAQ and the privacy note.
+- There is no telemetry. Do not add network calls beyond the documented translation, AI and explicit launcher web-search paths without updating README/FAQ and the privacy note. The launcher web-search prefix only opens the user's browser with the encoded query; the browser's subsequent request is governed by the user's browser and provider settings.
+- Clipboard history is local-only plain text in `%LOCALAPPDATA%\Capslock2\clipboard-history.json` (default on, configurable limit), separate from `Settings.ini`; it never invokes any network path. Temporary clipboard use during selected-text capture and launcher paste must call `ClipboardService.SuppressHistory` so internal operations do not pollute the history.
 - AI prompts may contain explicit `{{app}}`, `{{window}}` and `{{clipboard}}` placeholders; only those requested values are read and sent, and they are clipped by `[AI] MaxInputChars`. An action can override `Model`, `MaxTokens` and `Temperature`. Prompts with a nonempty `{{clipboard}}` show a source-owned pre-send confirmation (cache hits skip it), and the result window displays a context summary; the general `AiAssistant` entry does not read a selection.
-- Capslock2 is a plain AHK script: no installer and no bundled exe. Keep it that way unless a release decision says otherwise.
+- Capslock2 stays a plain AHK script; releases also ship an Ahk2Exe-compiled portable EXE. No installer and no background service; keep it that way unless a release decision says otherwise.
 
 ## Change policy
 
-- Keep the suite green (39/39) and run `/validate` after edits.
+- Keep the suite green (45/45) and run `/validate` after edits.
 - Do not push, move tags or publish a release unless explicitly asked. `main` keeps the release history: each release adds one commit on top of the previous `main`, built from the `dev` tree; never publish development history. Do not rewrite existing `main` history.
 - Do not rename user-visible INI keys or adapter names without a CHANGELOG entry and a deliberate schema/version decision.

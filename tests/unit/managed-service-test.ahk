@@ -50,6 +50,21 @@ class FakeProcess {
     }
 }
 
+class DelayedProcess {
+    Started := []
+    Running := 0
+    RunHidden(command) {
+        this.Started.Push(command)
+    }
+    Exists(name) => this.Running
+    WaitForExit(name, timeoutSec) => true
+    Kill(name) {
+        this.Running := 0
+    }
+    KillTree(pid) {
+    }
+}
+
 MakeProcessEntry(name, processName, startCommand) {
     return Map(
         "Name", name, "Kind", "process",
@@ -143,6 +158,64 @@ TestMain() {
     Assert.True(InStr(denied.Failure.Message, "Access is denied") > 0, "sc output is included")
     Assert.Equal(ManagedService.ServiceExitResult(1060, "", "svc").Failure.Code, "not_found", "sc 1060 maps to not_found")
     Assert.Equal(ManagedService.ServiceExitResult(1072, "", "svc").Failure.Code, "disabled", "sc 1072 maps to disabled")
+
+    ; A changed definition cancels a still-queued operation: the obsolete target
+    ; must not be started and the new entry must not inherit its pending lock.
+    config6 := FakeConfig()
+    config6.Entries := [MakeProcessEntry("App", "app.exe", "old.exe")]
+    tasks6 := FakeTasks()
+    process6 := FakeProcess()
+    manager6 := ManagedService(config6, process6, QuietReporter(), tasks6)
+    Assert.True(manager6.Start("App").Ok, "old definition start queued")
+    config6.Entries := [MakeProcessEntry("App", "app.exe", "new.exe")]
+    manager6.Reload()
+    Assert.Equal(manager6.GetStatus("App").State, "Stopped", "changed definition reloads as stopped")
+    tasks6.Run()
+    Assert.Equal(process6.Started.Length, 0, "cancelled queued action never starts the obsolete target")
+    Assert.Equal(manager6.GetStatus("App").State, "Stopped", "cancelled action does not mark the new definition")
+    Assert.True(manager6.Start("App").Ok, "new definition starts without a stale lock")
+    tasks6.Run()
+    Assert.Equal(process6.Started.Length, 1, "new definition starts once")
+    Assert.Equal(process6.Started[1], "new.exe", "new definition command is used")
+    Assert.Equal(manager6.GetStatus("App").State, "Running", "new definition marked running")
+
+    ; An in-flight poll belongs to the old definition/token. After a changed
+    ; reload, its result must not write Running onto the new definition.
+    config7 := FakeConfig()
+    config7.Entries := [MakeProcessEntry("App", "app.exe", "old.exe")]
+    tasks7 := FakeTasks()
+    process7 := DelayedProcess()
+    manager7 := ManagedService(config7, process7, QuietReporter(), tasks7)
+    Assert.True(manager7.Start("App").Ok, "delayed start queued")
+    tasks7.Run()
+    Assert.Equal(manager7.GetStatus("App").State, "StartPending", "delayed process stays pending")
+    Assert.Equal(tasks7.Pending.Length, 1, "poll is queued on the task host")
+    config7.Entries := [MakeProcessEntry("App", "app.exe", "new.exe")]
+    manager7.Reload()
+    Assert.Equal(manager7.GetStatus("App").State, "Stopped", "changed definition re-probed")
+    process7.Running := 1
+    tasks7.Run()
+    Assert.Equal(manager7.GetStatus("App").State, "Stopped", "stale probe cannot mark the new definition running")
+    Assert.Equal(process7.Started.Length, 1, "stale probe runs no action")
+    Assert.Equal(process7.Started[1], "old.exe", "only the already-launched old target ran before reload")
+    Assert.True(manager7.Start("App").Ok, "new definition is not blocked by the cancelled operation")
+    tasks7.Run()
+    Assert.Equal(manager7.GetStatus("App").State, "Running", "new definition runs after reload")
+    Assert.Equal(process7.Started[2], "new.exe", "new definition launches its own command")
+
+    ; Waiting is timer-driven: one turn returns to the event loop while the
+    ; entry stays pending with a follow-up poll scheduled.
+    config8 := FakeConfig()
+    config8.Entries := [MakeProcessEntry("App", "app.exe", "slow.exe")]
+    tasks8 := FakeTasks()
+    process8 := DelayedProcess()
+    manager8 := ManagedService(config8, process8, QuietReporter(), tasks8)
+    Assert.True(manager8.Start("App").Ok, "slow start queued")
+    startedTick := A_TickCount
+    tasks8.Run()
+    Assert.True(A_TickCount - startedTick < 1000, "managed wait does not sleep the event loop")
+    Assert.Equal(manager8.GetStatus("App").State, "StartPending", "slow start remains pending")
+    Assert.Equal(tasks8.Pending.Length, 1, "slow start schedules a follow-up poll")
 
     Assert.Done()
 }

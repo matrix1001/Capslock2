@@ -1,5 +1,14 @@
 class ClipboardService {
     BlockedByPassword := false
+    static _historySuppressedUntil := 0
+
+    static SuppressHistory(ms := 800) {
+        ClipboardService._historySuppressedUntil := A_TickCount + ms
+    }
+
+    static HistorySuppressed() {
+        return A_TickCount < ClipboardService._historySuppressedUntil
+    }
 
     GetText() {
         try return A_Clipboard
@@ -25,6 +34,7 @@ class ClipboardService {
                 return native
         }
 
+        ClipboardService.SuppressHistory(3000)
         old := ClipboardAll()
         try {
             A_Clipboard := ""
@@ -47,6 +57,7 @@ class ClipboardService {
             ; a locked clipboard must not turn a failed capture into a runtime
             ; error, and retrying briefly is all we can do about contention.
             ClipboardService.Restore(old)
+            ClipboardService.SuppressHistory(1000)
         }
     }
 
@@ -171,10 +182,11 @@ class ProcessService {
     }
 
     WaitForExit(pidOrName, timeoutSec) {
-        deadline := A_TickCount + timeoutSec * 1000
-        while ProcessExist(pidOrName) and A_TickCount < deadline
-            Sleep(20)
-        return !ProcessExist(pidOrName)
+        if not ProcessExist(pidOrName)
+            return true
+        ; In AHK v2 ProcessWait waits for existence; ProcessWaitClose waits for
+        ; termination and returns 0 once all matching processes are gone.
+        return ProcessWaitClose(pidOrName, timeoutSec) = 0
     }
 
     Exists(pidOrName) => ProcessExist(pidOrName)
@@ -183,8 +195,25 @@ class ProcessService {
         ProcessClose(pidOrName)
     }
 
-    KillTree(pid) {
-        try Run("taskkill /F /T /PID " . pid, , "Hide")
+    ; taskkill is itself a process. Wait (bounded) for it to finish and verify
+    ; the target is gone, so callers never delete temp files while children are
+    ; still running. Returns false when termination could not be confirmed.
+    KillTree(pid, timeoutSec := 5) {
+        if not ProcessExist(pid)
+            return true
+        killer := 0
+        try Run("taskkill /F /T /PID " . pid, , "Hide", &killer)
+        catch
+            return false
+        if not killer
+            return false
+        if ProcessWaitClose(killer, timeoutSec) != 0
+            try ProcessClose(killer)
+        ; taskkill may exit a moment before the target handle is signaled.
+        deadline := A_TickCount + 500
+        while ProcessExist(pid) and A_TickCount < deadline
+            Sleep(20)
+        return !ProcessExist(pid)
     }
 
     ; Starts a command, waits with a bound, and kills the tree on timeout.
@@ -194,12 +223,13 @@ class ProcessService {
             return Result.FailWith("failed", e.Message, command)
         if !pid
             return Result.FailWith("failed", Strings.T("进程未启动"), command)
-        deadline := A_TickCount + timeoutSec * 1000
-        while ProcessExist(pid) and A_TickCount < deadline
-            Sleep(20)
-        if ProcessExist(pid) {
-            this.KillTree(pid)
-            return Result.FailWith("timeout", Strings.T("命令超时"), command)
+        if ProcessWaitClose(pid, timeoutSec) != 0 {
+            killed := this.KillTree(pid)
+            fail := Failure("timeout", Strings.T("命令超时"), command)
+            ; PythonService and other callers use this to decide whether temp
+            ; files can be removed safely after a timeout.
+            fail.Terminated := killed
+            return Result.Fail(fail)
         }
         return Result.Success(pid)
     }

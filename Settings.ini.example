@@ -17,6 +17,7 @@ ScriptMonitor=1
 SettingMonitor=1
 ShortPress=ToggleCapsLock
 StartUp=1
+Theme=dark
 
 [Notify]
 MsgLevel=1
@@ -60,6 +61,29 @@ Enabled=1
 [AI.Action.Review]
 Enabled=1
 
+[WebSearch]
+g=https://www.google.com/search?q={}
+b=https://www.bing.com/search?q={}
+bd=https://www.baidu.com/s?wd={}
+gh=https://github.com/search?q={}
+
+[FileSearch]
+Enabled=1
+; Empty = Desktop, Documents, Downloads. Add folders separated by semicolons.
+Dirs=
+; Directory names (anywhere) or full paths to skip.
+Exclude=node_modules;target;dist;build;bin;obj;coverage;vendor;__pycache__;.venv;venv;.next;.nuxt;.cache;.git;.svn;.hg
+
+[ClipboardHistory]
+Enabled=1
+Limit=100
+
+[Palette]
+Pinned=
+Recent=
+Position=
+Renderer=auto
+
 [Switch]
 NotePad=notepad.exe
 
@@ -77,7 +101,6 @@ alt_5=QWindowBind(5)
 alt_p=ToggleProxy
 alt_r=ReloadScript
 alt_s=TestPython
-b=AiAssistant
 c=Send({Blind}^{Insert})
 down=Send({Blind}{Volume_Down})
 esc=ToggleSuspend
@@ -92,7 +115,8 @@ o=Send({Blind}{End})
 p=Send({Blind}{PgDn})
 right=Send({Blind}#^{Right})
 s=AiMenu
-space=WindowToggleOnTop
+space=Palette
+alt_space=WindowToggleOnTop
 t=TranslateSelected
 tab=SameWindowSwitch
 u=Send({Blind}{PgUp})
@@ -100,3 +124,29 @@ up=Send({Blind}{Volume_Up})
 v=Send({Blind}+{Insert})
 wheeldown=Send({Blind}{Volume_Down})
 wheelup=Send({Blind}{Volume_Up})
+
+; Optional launcher extensions (uncomment to use):
+;
+; [Snippet.Signature]
+; Label=Email signature
+; Alias=sig,signature
+; Text=Best regards,\nYour Name
+; Enabled=1
+; Placeholders: {{date}}, {{time}}, {{datetime}}, {{clipboard}};
+; date/time formats are customizable, e.g. {{date:yyyy-MM-dd}}.
+;
+; [LauncherCommand.Notepad]
+; Label=Open Notepad
+; Alias=note
+; Program=notepad.exe
+; Arguments=
+; WorkingDir=
+; RunAsAdmin=0
+; Enabled=1
+; Arguments also expand the date/time placeholders and {{clipboard}} once.
+;
+; Then optionally bind direct Caps-layer triggers in [Keymap], for example:
+; alt_m=Snippet(Signature)
+; alt_n=LauncherCommand(Notepad)
+; Pinned launcher items use their current order:
+; alt_1=PalettePin(1)

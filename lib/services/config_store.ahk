@@ -219,6 +219,81 @@ class ConfigStore {
         return entries
     }
 
+    GetSnippets() {
+        entries := []
+        seen := Map()
+        for section in this._OrderedSections() {
+            if not RegExMatch(section, "i)^Snippet\.(.+)$", &m)
+                continue
+            id := Trim(m[1])
+            if (id = "")
+                continue
+            lower := StrLower(id)
+            if seen.Has(lower) {
+                this._Warn("duplicate", section, "", Strings.T("重复的文本片段已忽略：") . id)
+                continue
+            }
+            seen[lower] := true
+            fields := this._raw[section]
+            enabledRaw := StrLower(Trim(this._Field(fields, "Enabled")))
+            enabled := not (enabledRaw = "0" or enabledRaw = "false" or enabledRaw = "no" or enabledRaw = "off")
+            label := Trim(this._Field(fields, "Label"))
+            if (label = "")
+                label := id
+            text := this._Field(fields, "Text")
+            if (Trim(text) = "")
+                continue
+            entries.Push(Map(
+                "Id", id,
+                "Label", label,
+                "Alias", Trim(this._Field(fields, "Alias")),
+                "Text", text,
+                "Enabled", enabled
+            ))
+        }
+        return entries
+    }
+
+    GetCustomCommands() {
+        entries := []
+        seen := Map()
+        for section in this._OrderedSections() {
+            if not RegExMatch(section, "i)^LauncherCommand\.(.+)$", &m)
+                continue
+            id := Trim(m[1])
+            if (id = "")
+                continue
+            lower := StrLower(id)
+            if seen.Has(lower) {
+                this._Warn("duplicate", section, "", Strings.T("重复的自定义命令已忽略：") . id)
+                continue
+            }
+            seen[lower] := true
+            fields := this._raw[section]
+            enabledRaw := StrLower(Trim(this._Field(fields, "Enabled")))
+            enabled := not (enabledRaw = "0" or enabledRaw = "false" or enabledRaw = "no" or enabledRaw = "off")
+            runAsRaw := StrLower(Trim(this._Field(fields, "RunAsAdmin")))
+            runAsAdmin := (runAsRaw = "1" or runAsRaw = "true" or runAsRaw = "yes" or runAsRaw = "on")
+            program := Trim(this._Field(fields, "Program"))
+            if (program = "")
+                continue
+            label := Trim(this._Field(fields, "Label"))
+            if (label = "")
+                label := id
+            entries.Push(Map(
+                "Id", id,
+                "Label", label,
+                "Alias", Trim(this._Field(fields, "Alias")),
+                "Program", program,
+                "Arguments", Trim(this._Field(fields, "Arguments")),
+                "WorkingDir", Trim(this._Field(fields, "WorkingDir")),
+                "RunAsAdmin", runAsAdmin,
+                "Enabled", enabled
+            ))
+        }
+        return entries
+    }
+
     Replace(section, fields) {
         section := this._CanonicalSection(section)
         if not this._raw.Has(section)
@@ -273,14 +348,16 @@ class ConfigStore {
         lines.Push("; Capslock2 settings (schema v2)")
         lines.Push("")
         this._WriteSection(lines, "Meta", Map("Version", ConfigSchema.Version))
-        for section in ["Basic", "Notify", "Trans", "AI"]
+        for section in ["Basic", "Notify", "Trans", "AI", "WebSearch", "FileSearch", "ClipboardHistory", "Palette"]
             this._WriteSchemaSection(lines, section)
         this._WriteAiActions(lines)
 
         for section in this._OrderedSections() {
             fields := this._raw[section]
             lower := StrLower(section)
-            if (lower = "meta" or lower = "basic" or lower = "notify" or lower = "trans" or lower = "ai")
+            if (lower = "meta" or lower = "basic" or lower = "notify" or lower = "trans"
+                or lower = "ai" or lower = "websearch" or lower = "filesearch"
+                or lower = "clipboardhistory" or lower = "palette")
                 continue
             if RegExMatch(section, "i)^Keymap(_|$)") or RegExMatch(section, "i)^Managed\.") or RegExMatch(section, "i)^AI\.Action\.") or (lower = "switch")
                 continue
@@ -288,7 +365,7 @@ class ConfigStore {
         }
         if this._raw.Has("Switch")
             this._WriteSection(lines, "Switch", this._raw["Switch"])
-        this._WriteMatching(lines, "Keymap", true)
+        this._WriteMatching(lines, "Keymap", true, "_")
         this._WriteMatching(lines, "Managed.")
         return lines
     }
@@ -346,10 +423,21 @@ class ConfigStore {
         this._WriteSection(lines, section, fields)
     }
 
-    _WriteMatching(lines, prefix, includeExact := false) {
+    ; `suffix` bounds a prefix family: Keymap owns only "Keymap" and
+    ; "Keymap_*", so an unknown [KeymapX] stays with the other unknown sections
+    ; (the generic loop already wrote it) instead of being emitted twice.
+    _WriteMatching(lines, prefix, includeExact := false, suffix := "") {
         names := []
+        lowerPrefix := StrLower(prefix)
+        lowerSuffix := StrLower(suffix)
         for section, _ in this._raw {
-            if (includeExact and section = prefix) or (SubStr(section, 1, StrLen(prefix)) = prefix and section != prefix)
+            lower := StrLower(section)
+            exact := includeExact and lower = lowerPrefix
+            prefixed := StrLen(lower) > StrLen(lowerPrefix)
+                and SubStr(lower, 1, StrLen(lowerPrefix)) = lowerPrefix
+            if (prefixed and lowerSuffix != "")
+                prefixed := SubStr(lower, StrLen(lowerPrefix) + 1, StrLen(lowerSuffix)) = lowerSuffix
+            if (exact or prefixed)
                 names.Push(section)
         }
         names := this._Sort(names)
@@ -483,7 +571,9 @@ class ConfigStore {
         return (lower = "meta" or lower = "switch"
             or RegExMatch(section, "i)^Keymap(_|$)")
             or RegExMatch(section, "i)^Managed\.")
-            or RegExMatch(section, "i)^AI\.Action\."))
+            or RegExMatch(section, "i)^AI\.Action\.")
+            or RegExMatch(section, "i)^Snippet\.")
+            or RegExMatch(section, "i)^LauncherCommand\."))
     }
 
     _Defaults() {
@@ -492,6 +582,9 @@ class ConfigStore {
         data["Notify"] := ConfigSchema.Defaults("Notify")
         data["Trans"] := ConfigSchema.Defaults("Trans")
         data["AI"] := ConfigSchema.Defaults("AI")
+        data["WebSearch"] := ConfigSchema.Defaults("WebSearch")
+        data["FileSearch"] := ConfigSchema.Defaults("FileSearch")
+        data["ClipboardHistory"] := ConfigSchema.Defaults("ClipboardHistory")
         for id in ConfigStore.SeededAiActions
             data["AI.Action." . id] := Map("Enabled", "1")
         data["Switch"] := Map("NotePad", "notepad.exe")
@@ -505,8 +598,8 @@ class ConfigStore {
             "h", "Send({Blind}{Left})", "j", "Send({Blind}{Down})",
             "k", "Send({Blind}{Up})", "l", "Send({Blind}{Right})",
             "left", "Send({Blind}#^{Left})", "right", "Send({Blind}#^{Right})",
-            "space", "WindowToggleOnTop",
-            "t", "TranslateSelected", "s", "AiMenu", "b", "AiAssistant", "tab", "SameWindowSwitch",
+            "space", "Palette", "alt_space", "WindowToggleOnTop",
+            "t", "TranslateSelected", "s", "AiMenu", "tab", "SameWindowSwitch",
             "u", "Send({Blind}{PgUp})", "p", "Send({Blind}{PgDn})",
             "c", "Send({Blind}^{Insert})", "v", "Send({Blind}+{Insert})",
             "up", "Send({Blind}{Volume_Up})", "down", "Send({Blind}{Volume_Down})",
@@ -516,7 +609,8 @@ class ConfigStore {
         )
         data["Meta"] := Map("Version", ConfigSchema.Version)
         order := []
-        for name in ["Basic", "Notify", "Trans", "AI"]
+        data["Palette"] := ConfigSchema.Defaults("Palette")
+        for name in ["Basic", "Notify", "Trans", "AI", "WebSearch", "FileSearch", "ClipboardHistory", "Palette"]
             order.Push(name)
         for id in ConfigStore.SeededAiActions
             order.Push("AI.Action." . id)
@@ -542,6 +636,10 @@ class ConfigStore {
             return "Managed." . SubStr(section, 9)
         if RegExMatch(section, "i)^ai\.action\.")
             return "AI.Action." . SubStr(section, 11)
+        if RegExMatch(section, "i)^snippet\.")
+            return "Snippet." . SubStr(section, 9)
+        if RegExMatch(section, "i)^launchercommand\.")
+            return "LauncherCommand." . SubStr(section, 17)
         return section
     }
 

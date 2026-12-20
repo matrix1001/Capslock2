@@ -2,12 +2,15 @@
 #Warn All, StdOut
 #Include ..\lib\harness.ahk
 #Include ..\..\lib\core\result.ahk
+#Include ..\..\lib\core\text.ahk
 #Include ..\..\lib\core\reporter.ahk
 #Include ..\..\lib\core\schema.ahk
 #Include ..\..\lib\core\keymap.ahk
 #Include ..\..\lib\core\layers.ahk
 #Include ..\..\lib\core\registry.ahk
 #Include ..\..\lib\services\config_store.ahk
+#Include ..\..\lib\services\launcher_snippets.ahk
+#Include ..\..\lib\services\launcher_shortcuts.ahk
 #Include ..\..\lib\ui\settings_model.ahk
 #Include ..\lib\assert.ahk
 
@@ -78,6 +81,7 @@ TestMain() {
     basics["ShortPress"] := "Send(^{Space})"
     basics["PanicHotkey"] := "^!Esc"
     basics["Language"] := "en"
+    basics["Theme"] := "light"
     basics["MsgLevel"] := 3
     model.ApplyBasic(basics)
     trans := model.Trans()
@@ -104,6 +108,71 @@ TestMain() {
     managed := [["Demo", "process", "demo.exe", "", "", "", "", ""]]
     Assert.Equal(model.ValidateManaged(managed).Length, 0, "valid managed entry")
     model.ApplyManaged(managed)
+    launcherSettings := model.LauncherSettings()
+    Assert.True(launcherSettings.Has("FileExclude"), "launcher settings expose file excludes")
+    Assert.True(InStr(launcherSettings["FileExclude"], "node_modules") > 0, "default excludes include dev folders")
+    Assert.Equal(launcherSettings["ClipLimit"], 100, "clipboard default limit exposed")
+    Assert.Equal(model.SnippetRows().Length, 0, "no snippets by default")
+    Assert.Equal(model.CustomCommandRows().Length, 0, "no custom commands by default")
+    shortcutRows := [
+        ["h", "Send({Left})"],
+        ["alt_m", "Snippet(Mail)"],
+        ["alt_old", "Snippet(mail)"],
+        ["alt_n", "LauncherCommand(OpenDocs)"]
+    ]
+    shortcutKeys := LauncherShortcuts.Keys(shortcutRows, "Snippet", "MAIL")
+    Assert.Equal(shortcutKeys.Length, 2, "shortcut lookup finds all matches case-insensitively")
+    Assert.Equal(shortcutKeys[1], "alt_m", "shortcut lookup keeps keymap order")
+    setShortcut := LauncherShortcuts.Set(shortcutRows, "Snippet", "Mail", "alt_7")
+    Assert.True(setShortcut.Ok, "new shortcut can be set")
+    Assert.Equal(LauncherShortcuts.Keys(setShortcut.Rows, "Snippet", "Mail")[1], "alt_7",
+        "setting a shortcut replaces old base-layer bindings for that entry")
+    Assert.True(LauncherShortcuts.Matches("Snippet(" . Chr(34) . "Mail" . Chr(34) . ")", "Snippet", "mail"),
+        "quoted snippet shortcut expressions are recognized")
+    conflict := LauncherShortcuts.Set(shortcutRows, "Snippet", "Mail", "ALT_N")
+    Assert.False(conflict.Ok, "conflicting shortcut is rejected")
+    Assert.Contains(conflict.Message, "LauncherCommand(OpenDocs)", "conflict message names the occupied binding")
+    Assert.Equal(LauncherShortcuts.Keys(conflict.Rows, "Snippet", "Mail").Length, 2,
+        "conflict leaves original rows untouched")
+    commaShortcut := LauncherShortcuts.Set(shortcutRows, "Snippet", "A,B", "alt_c")
+    Assert.True(commaShortcut.Ok, "comma in id produces a quoted expression")
+    Assert.True(LauncherShortcuts.Matches(commaShortcut.Rows[commaShortcut.Rows.Length][2], "Snippet", "a,b"),
+        "comma id round-trips through the keymap parser")
+    cleared := LauncherShortcuts.Clear(setShortcut.Rows, "Snippet", "Mail")
+    Assert.True(cleared.Ok and cleared.Removed = 1, "shortcut clear removes matching rows only")
+    Assert.Equal(LauncherShortcuts.Keys(cleared.Rows, "Snippet", "Mail").Length, 0, "cleared shortcut is gone")
+    Assert.Equal(LauncherShortcuts.Keys(cleared.Rows, "LauncherCommand", "OpenDocs").Length, 1,
+        "other entries' shortcuts survive clearing")
+    Assert.Equal(model.ValidateSnippets([["Mail", "我的邮箱", "mail", "hello`nworld", 1]]).Length, 0,
+        "valid snippet row")
+    Assert.True(model.ValidateSnippets([["", "", "", "text", 1]]).Length > 0, "snippet id required")
+    Assert.True(model.ValidateSnippets([["bad[id]", "", "", "text", 1]]).Length > 0, "snippet id charset")
+    Assert.True(model.ValidateSnippets([["Mail", "", "", "x", 1], ["mail", "", "", "y", 1]]).Length > 0,
+        "duplicate snippet id rejected")
+    Assert.True(model.ValidateSnippets([["Mail", "", "", "   ", 1]]).Length > 0, "snippet text required")
+    Assert.Equal(model.ValidateCustomCommands([["OpenDocs", "打开文档", "doc", "notepad.exe", "", "", 0, 1]]).Length, 0,
+        "valid custom command row")
+    Assert.True(model.ValidateCustomCommands([["", "", "", "notepad.exe", "", "", 0, 1]]).Length > 0,
+        "custom command id required")
+    Assert.True(model.ValidateCustomCommands([["OpenDocs", "", "", "", "", "", 0, 1]]).Length > 0,
+        "custom command program required")
+    Assert.True(model.ValidateCustomCommands([
+        ["OpenDocs", "", "", "notepad.exe", "", "", 0, 1],
+        ["opendocs", "", "", "calc.exe", "", "", 0, 1]]).Length > 0, "duplicate custom command id rejected")
+    model.ApplySnippets([
+        ["Mail", "我的邮箱", "mail,email", "hello`nworld {{date}}", 1],
+        ["Off", "", "", "hidden", 0]
+    ])
+    model.ApplyCustomCommands([
+        ["OpenDocs", "打开文档", "doc", "notepad.exe", "C:\tmp\a b.txt", dir, 1, 1],
+        ["Off", "", "", "calc.exe", "", "", 0, 0]
+    ])
+    model.ApplyFileSearch(Map("FileEnabled", 1, "FileDirs", dir, "FileExclude", "node_modules;keep"))
+    model.ApplyClipboardHistory(Map("ClipEnabled", 0, "ClipLimit", 37))
+    Assert.Equal(model.SnippetRows().Length, 2, "snippet rows updated")
+    Assert.Equal(model.SnippetRows()[1][4], "hello`nworld {{date}}", "snippet text is decoded for editing")
+    Assert.Equal(model.CustomCommandRows().Length, 2, "custom command rows updated")
+    Assert.False(model.CustomCommandRows()[2][7], "custom command disabled state retained")
     Assert.True(model.ValidateManaged([["", "process", "x", "", "", "", "", ""]]).Length > 0, "managed name required")
     Assert.True(model.ValidateManaged([["A", "process", "x", "", "", "", "", ""], ["a", "service", "S", "", "", "", "", ""]]).Length > 0, "managed duplicate rejected")
     Assert.Equal(model.ValidateSwitch([["NotePad", "notepad.exe"]]).Length, 0, "valid switch row")
@@ -123,6 +192,7 @@ TestMain() {
     Assert.Equal(store2.Get("Basic", "Admin"), 1, "admin persisted")
     Assert.Equal(store2.Get("Basic", "StartUp"), 0, "startup persisted")
     Assert.Equal(store2.Get("Basic", "Language"), "en", "language persisted")
+    Assert.Equal(store2.Get("Basic", "Theme"), "light", "theme persisted")
     Assert.Equal(store2.Get("Basic", "PanicHotkey"), "^!Esc", "panic hotkey persisted")
     Assert.Equal(store2.Get("Notify", "MsgLevel"), 3, "message level persisted")
     Assert.Equal(store2.Get("Trans", "SourceLanguage"), "ja", "source language persisted")
@@ -142,6 +212,21 @@ TestMain() {
     Assert.True(aiEntries[1]["Favorite"], "pinned AI action persisted")
     Assert.False(aiEntries[2]["Favorite"], "unpinned AI action persisted")
     Assert.Equal(store2.GetRaw("Switch", "NotePad"), "notepad.exe", "switch persisted")
+    Assert.Equal(store2.Get("FileSearch", "Exclude"), "node_modules;keep", "file excludes persisted")
+    Assert.Equal(store2.Get("FileSearch", "Dirs"), dir, "file index dirs persisted")
+    Assert.Equal(store2.Get("ClipboardHistory", "Enabled"), 0, "clipboard feature switch persisted")
+    Assert.Equal(store2.Get("ClipboardHistory", "Limit"), 37, "clipboard limit persisted")
+    snippetEntries := store2.GetSnippets()
+    Assert.Equal(snippetEntries.Length, 2, "snippets persisted")
+    Assert.Equal(snippetEntries[1]["Id"], "Mail", "snippet order persisted")
+    Assert.Equal(snippetEntries[1]["Text"], "hello\nworld {{date}}", "snippet newline encoded")
+    Assert.False(snippetEntries[2]["Enabled"], "disabled snippet persisted")
+    commandEntries := store2.GetCustomCommands()
+    Assert.Equal(commandEntries.Length, 2, "custom commands persisted")
+    Assert.Equal(commandEntries[1]["Program"], "notepad.exe", "custom command program persisted")
+    Assert.Equal(commandEntries[1]["Arguments"], "C:\tmp\a b.txt", "custom command arguments persisted")
+    Assert.True(commandEntries[1]["RunAsAdmin"], "custom command RunAsAdmin persisted")
+    Assert.False(commandEntries[2]["Enabled"], "disabled custom command persisted")
     managedEntries := store2.GetManagedEntries()
     Assert.Equal(managedEntries.Length, 1, "managed entry persisted")
     Assert.Equal(managedEntries[1]["Name"], "Demo", "managed name persisted")

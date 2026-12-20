@@ -15,6 +15,7 @@ class TrayUi {
     _managedTopLabel := ""
     _managedLabels := Map()
     _suspendLabel := ""
+    _iconPaths := Map()
 
     __New(commands, config, managed, input, reporter) {
         this._commands := commands
@@ -31,9 +32,38 @@ class TrayUi {
 
     _UpdateIcon() {
         name := this._input.IsSuspended() ? "capslock2-suspend.ico" : "capslock2.ico"
-        path := A_ScriptDir . "\icon\" . name
-        if FileExist(path)
+        path := this._IconPath(name)
+        if (path != "")
             TraySetIcon(path)
+    }
+
+    _IconPath(name) {
+        if not A_IsCompiled {
+            sourcePath := A_ScriptDir . "\icon\" . name
+            return FileExist(sourcePath) ? sourcePath : ""
+        }
+        if this._iconPaths.Has(name)
+            return this._iconPaths[name]
+        ; The EXE embeds both icons with FileInstall so it can be moved on its
+        ; own. Extract them once per run, with the script-folder icons as a
+        ; fallback for builds that ship next to an icon/ directory.
+        dir := A_Temp . "\Capslock2"
+        try {
+            if not DirExist(dir)
+                DirCreate(dir)
+            path := dir . "\" . name
+            if (name = "capslock2.ico")
+                FileInstall("icon\capslock2.ico", path, 1)
+            else if (name = "capslock2-suspend.ico")
+                FileInstall("icon\capslock2-suspend.ico", path, 1)
+            else
+                return ""
+            this._iconPaths[name] := path
+            return path
+        } catch {
+            fallback := A_ScriptDir . "\icon\" . name
+            return FileExist(fallback) ? fallback : ""
+        }
     }
 
     Rebuild() {
@@ -54,6 +84,8 @@ class TrayUi {
         A_TrayMenu.Delete()
 
         A_TrayMenu.Add(Strings.T("设置..."), (*) => this._Run("settings"))
+        A_TrayMenu.Add(Strings.T("Caps 启动器..."), (*) => this._Run("launcher"))
+        A_TrayMenu.Add(Strings.T("恢复启动器居中"), (*) => this._Run("resetLauncherPosition"))
         this._BuildManagedMenu()
         A_TrayMenu.Add(this._managedTopLabel, this._managedMenu)
         A_TrayMenu.Add()

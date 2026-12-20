@@ -24,6 +24,7 @@ class ConfigSchema {
                 "Python", {Type: "path", Default: "", Label: "Python interpreter"},
                 "PythonTimeout", {Type: "int", Default: 10, Min: 1, Max: 300, Label: "Python timeout (s)"},
                 "Language", {Type: "enum", Default: "auto", Values: ["auto", "zh", "en"], Label: "UI language"},
+                "Theme", {Type: "enum", Default: "dark", Values: ["dark", "light"], Label: "UI theme"},
                 "Proxy", {Type: "enum", Default: "", Values: ["", "system", "force"], Label: "Proxy mode"}
             ),
             "Notify", Map(
@@ -46,6 +47,27 @@ class ConfigSchema {
                 "MaxTurns", {Type: "int", Default: 5, Min: 1, Max: 20, Label: "Max conversation turns"},
                 "CacheSize", {Type: "int", Default: 20, Min: 0, Max: 200, Label: "AI cache entries (0 = off)"},
                 "PromptHistory", {Type: "string", Default: "", Label: "Prompt history (JSON)"}
+            ),
+            "WebSearch", Map(
+                "g", {Type: "string", Default: "https://www.google.com/search?q={}", Label: "Google search URL"},
+                "b", {Type: "string", Default: "https://www.bing.com/search?q={}", Label: "Bing search URL"},
+                "bd", {Type: "string", Default: "https://www.baidu.com/s?wd={}", Label: "Baidu search URL"},
+                "gh", {Type: "string", Default: "https://github.com/search?q={}", Label: "GitHub search URL"}
+            ),
+            "FileSearch", Map(
+                "Enabled", {Type: "bool", Default: 1, Label: "Search file names in selected folders"},
+                "Dirs", {Type: "string", Default: "", Label: "Folders to index (semicolon-separated; empty = Desktop, Documents, Downloads)"},
+                "Exclude", {Type: "string", Default: "node_modules;target;dist;build;bin;obj;coverage;vendor;__pycache__;.venv;venv;.next;.nuxt;.cache;.git;.svn;.hg", Label: "Directory names or full paths to exclude (semicolon-separated)"}
+            ),
+            "ClipboardHistory", Map(
+                "Enabled", {Type: "bool", Default: 1, Label: "Keep a local clipboard text history"},
+                "Limit", {Type: "int", Default: 100, Min: 5, Max: 500, Label: "Clipboard history entries"}
+            ),
+            "Palette", Map(
+                "Pinned", {Type: "string", Default: "", Label: "Launcher pinned item IDs (JSON)"},
+                "Recent", {Type: "string", Default: "", Label: "Launcher recent item IDs (JSON)"},
+                "Position", {Type: "string", Default: "", Label: "Launcher manual window position (JSON)"},
+                "Renderer", {Type: "enum", Default: "auto", Values: ["auto", "canvas", "classic"], Label: "Launcher row renderer"}
             )
         )
     }

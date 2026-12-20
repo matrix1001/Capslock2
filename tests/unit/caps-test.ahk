@@ -1,7 +1,10 @@
 #Requires AutoHotkey v2.0.33+
 #Warn All, StdOut
 #Include ..\lib\harness.ahk
+#Include ..\..\lib\core\result.ahk
 #Include ..\..\lib\core\reporter.ahk
+#Include ..\..\lib\core\keymap.ahk
+#Include ..\..\lib\platform\hook.ahk
 #Include ..\..\lib\services\caps.ahk
 #Include ..\..\lib\services\input.ahk
 #Include ..\lib\assert.ahk
@@ -162,9 +165,9 @@ MakeController(settingsValues := "") {
     }
     action := SpyAction()
     short := SpyAction()
-    keymap := SpyKeymap(action, short)
-    caps := CapsController(hook, keymap, window, tasks, sink, settings, time)
-    return {Caps: caps, Hook: hook, Clock: time, Tasks: tasks, Window: window, Reporter: sink, Settings: settings, Action: action, Short: short, Keymap: keymap}
+    keySvc := SpyKeymap(action, short)
+    caps := CapsController(hook, keySvc, window, tasks, sink, settings, time)
+    return {Caps: caps, Hook: hook, Clock: time, Tasks: tasks, Window: window, Reporter: sink, Settings: settings, Action: action, Short: short, Keymap: keySvc}
 }
 
 TestMain()
@@ -342,6 +345,31 @@ TestMain() {
     Assert.Equal(env.Caps.CapsToggles(), 1, "plain Caps still toggles CapsLock")
     env.Caps.Resume()
     Assert.False(env.Caps.IsSuspended(), "explicit resume works")
+
+    ; CapsLock also arrives through InputHook as a Kind=caps event. It belongs
+    ; to the CapsLock hotkeys and must not be dispatched as an unbound key.
+    env := MakeController(Map("DoubleTapLatch", 1, "DoubleTapMs", 300))
+    env.Caps.OnCapsDown()
+    env.Caps.OnKeyDown({Name: "capslock", Kind: "caps"})
+    Assert.Equal(env.Tasks.Pending.Length, 0, "caps hook event queues no key action")
+    Assert.Equal(env.Reporter.Infos.Length, 0, "caps hook event reports no unbound key")
+    env.Clock.Advance(100)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    Assert.Equal(env.Action.Calls, 0, "caps hook event dispatches no action")
+    Assert.Equal(env.Short.Calls, 1, "caps hook event does not consume the short press")
+
+    ; Normalize must classify physical Caps/Control keys even though GetKeyName
+    ; reports "LControl"/"RControl" on some layouts.
+    info := HookHost.Normalize(GetKeyVK("CapsLock"), GetKeySC("CapsLock"))
+    Assert.Equal(info.Name, "capslock", "caps lock keeps its normalized name")
+    Assert.Equal(info.Kind, "caps", "caps lock is a caps event")
+    info := HookHost.Normalize(GetKeyVK("LControl"), GetKeySC("LControl"))
+    Assert.Equal(info.Name, "lctrl", "left control normalizes to lctrl")
+    Assert.Equal(info.Kind, "modifier", "left control stays a modifier")
+    info := HookHost.Normalize(GetKeyVK("RControl"), GetKeySC("RControl"))
+    Assert.Equal(info.Name, "rctrl", "right control normalizes to rctrl")
+    Assert.Equal(info.Kind, "modifier", "right control stays a modifier")
 
     ; Any key without a current-layer action is swallowed, even if it is bound
     ; in another layer: nothing may be queued or executed for it.

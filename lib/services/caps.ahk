@@ -137,6 +137,11 @@ class CapsController {
             this._Recover()
             return
         }
+        ; CapsLock itself is handled by the CapsLock hotkeys (OnCapsDown/Up).
+        ; The InputHook also reports it as a key; treating that as an ordinary
+        ; unbound key consumed the short press and showed a bogus notice.
+        if (info.Kind = "caps")
+            return
         if not this.IsCapturing
             return
         this._DispatchKey(info.Name)
@@ -332,7 +337,11 @@ class CapsController {
 
     _RunAction(action) {
         try action.Call()
-        catch as e
-            this._reporter.Error(Strings.T("按键 ") . action.Key . " -> " . action.Raw . Strings.T(" 执行失败：") . e.Message)
+        catch as e {
+            context := "caps " . e.File . ":" . e.Line
+            try context .= " | " . e.Stack
+            this._reporter.Error(Strings.T("按键 ") . action.Key . " -> " . action.Raw
+                . Strings.T(" 执行失败：") . e.Message, context)
+        }
     }
 }

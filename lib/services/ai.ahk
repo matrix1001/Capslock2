@@ -420,8 +420,12 @@ class AiService {
             return Result.FailWith("empty", Strings.T("模型没有返回内容"), "ai")
         }
 
-        cleaned := TextUtil.Truncate(AiService.StripFences(content), AiService.MaxOutputChars)
-        return Result.Success({Text: cleaned, Truncated: (finish = "length")})
+        stripped := AiService.StripFences(content)
+        ; A provider can stop normally after producing more than the local cap
+        ; (or ignore max_tokens). The answer is still cut here, so report it.
+        truncated := (finish = "length") or (StrLen(stripped) > AiService.MaxOutputChars)
+        cleaned := TextUtil.Truncate(stripped, AiService.MaxOutputChars)
+        return Result.Success({Text: cleaned, Truncated: truncated})
     }
 
     static ErrorMessage(errorValue) {
@@ -453,12 +457,22 @@ class AiService {
     }
 
     static IsLoopback(url) {
-        if not RegExMatch(url, "i)^https?://([^/:]+)", &m)
+        ; Host is either a bracketed IPv6 literal or everything up to a port,
+        ; path, query or fragment. A prefix test on "127." would accept
+        ; 127.example.com as a local, key-less endpoint.
+        if not RegExMatch(url, "i)^https?://(\[[^\]]+\]|[^/:?#]+)", &m)
             return false
         host := StrLower(m[1])
+        host := RTrim(host, ".")
         if (host = "localhost" or host = "::1" or host = "[::1]")
             return true
-        return RegExMatch(host, "^127\.")
+        if not RegExMatch(host, "^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$", &octets)
+            return false
+        loop 3 {
+            if (Integer(octets[A_Index]) > 255)
+                return false
+        }
+        return true
     }
 
     ; Accepts "api.example.com/v1", "https://api.example.com/" and returns the
@@ -485,7 +499,11 @@ class AiService {
     }
 
     _CacheKey(action, bodyText) {
-        return AiService.Provider . "|" . this._ActionModel(action) . "|" . action["Id"] . "|" . action["Prompt"] . "|" . this._ActionMaxTokens(action) . "|" . this._ActionTemperature(action) . "|" . bodyText
+        ; The endpoint is part of the answer's identity: switching local/remote
+        ; BaseUrl must not serve the previous server's cached answer.
+        endpoint := AiService.ResolveEndpoint(this._config.Get("AI", "BaseUrl"))
+        base := endpoint.Ok ? StrLower(endpoint.Value) : StrLower(Trim(this._config.Get("AI", "BaseUrl")))
+        return AiService.Provider . "|" . base . "|" . this._ActionModel(action) . "|" . action["Id"] . "|" . action["Prompt"] . "|" . this._ActionMaxTokens(action) . "|" . this._ActionTemperature(action) . "|" . bodyText
     }
 
     Lookup(action, bodyText) {

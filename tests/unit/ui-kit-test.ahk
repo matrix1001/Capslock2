@@ -121,9 +121,25 @@ TestUiKit() {
     DllCall("PostMessageW", "Ptr", dragGui.Hwnd, "UInt", 0x0201, "UPtr", 1, "Ptr", 0)
     Sleep(80)
     Assert.Equal(UiKitDragPostedHwnd, 0, "left press outside the title region is not captured")
+    UiDragSet(dragGui.Hwnd, 1000000, 1000000, 10, 10,
+        [{X: -1000000, Y: -1000000, W: 2000000, H: 2000000}])
+    dragInfo := UiDragRects[dragGui.Hwnd]
+    Assert.Equal(dragInfo.Rects.Length, 2, "multiple drag regions are supported")
+    UiKitDragPostedHwnd := 0
+    DllCall("PostMessageW", "Ptr", dragGui.Hwnd, "UInt", 0x0201, "UPtr", 1, "Ptr", 0)
+    Sleep(80)
+    Assert.Equal(UiKitDragPostedHwnd, dragGui.Hwnd, "left press inside an extra drag region starts a move")
     OnMessage(0x00A1, UiKitDragNCLButtonDown, 0)
     UiDragRemove(dragGui.Hwnd)
     dragGui.Destroy()
+
+    UiTheme.Apply("light")
+    Assert.Equal(UiTheme.CurrentTheme, "light", "light theme can be applied")
+    Assert.Equal(UiTheme.Bg, "F3F3F3", "light theme uses a light window background")
+    Assert.Equal(UiTheme.ControlBg, "FFFFFF", "light theme uses light input backgrounds")
+    UiTheme.Apply("dark")
+    Assert.Equal(UiTheme.CurrentTheme, "dark", "dark theme can be restored")
+    Assert.Equal(UiTheme.Bg, "282828", "dark theme uses the original background")
 
     Assert.Done()
 }

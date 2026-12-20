@@ -22,20 +22,21 @@ flowchart LR
 
 ## Settings GUI
 
-Right-click the tray icon → **Settings...** to open the 6-tab editor:
+Right-click the tray icon → **Settings...** to open the settings window (a left navigation rail with a content area):
 
-| Tab | Contents |
+| Section | Contents |
 |-----|----------|
-| **Basic** | Admin mode, auto-start, disable in fullscreen, **Watch script changes / Watch config changes**, **UI language**, **Panic key**, Python path (Browse) / timeout, proxy mode, message level, Caps short press, double-tap latch/threshold |
+| **Basic** | Admin mode, auto-start, disable in fullscreen, **Watch script changes (script edition only) / Watch config changes**, **UI language**, **UI theme (Dark / Light)**, **Panic key**, Python path (Browse) / timeout, proxy mode, message level, Caps short press, double-tap latch/threshold |
 | **Keymap** | Key → function list: add/edit/delete, find; layers New / **From window** / Rename / Delete |
 | **Window** | `[Switch]` named windows: **Pick window** auto-fills the name and match; Edit / Delete / **Test** |
 | **Managed** | `[Managed.*]`: Add / Edit / Delete, kind, process / task / service, Start/Stop commands, Open UI, Open panel |
 | **Translate** | Source/target language, MyMemory key, **cache entries** |
 | **AI** | Enable switch, BaseUrl, model, API key, timeout, size limits and **max turns**, **Test connection / Clear cache / Clear prompt history**, **action list** (add / edit / delete / reorder; prompts, model, output limit, temperature and pinning are editable; actions can also be saved from the prompt window) |
+| **Launcher** | Tabs for Text snippets, Custom commands, File search and Clipboard history: add/edit/delete, read-only IDs, base-layer shortcut assignment/clearing, `Enabled`/`Dirs`/`Exclude`, index status and rebuild, `Enabled`/`Limit`, pause/resume, clear history/favorites and a favorites count |
 
 The **keymap edit dialog** supports **Capture key** and an adapter picker with arity/help. Before saving, Capslock2 validates: duplicate keys, unknown adapters, wrong argument counts, duplicate/invalid/empty window entries and incomplete Managed entries are all blocked. The settings status bar is copyable; the Keymap/Managed dialogs also show copyable error text.
 
-The Settings window, its child dialogs, the keymap editor, Diagnostics, the Managed panel, About, the system-proxy editor and the save-prompt-as-action dialog share a dark appearance: title bars use the DWM dark attribute and native controls use the Windows dark theme. Settings confirmations and text inputs—including the first-run prompt—are custom dark dialogs (Enter/Esc, centred on the owner) instead of system MsgBox/InputBox. Systems without native dark-control support fall back to dark backgrounds.
+The Settings window, its child dialogs, the keymap editor, Diagnostics, the Managed panel, About, the system-proxy editor and the save-prompt-as-action dialog share a dark or light appearance: title bars and native controls follow the selected theme. Settings confirmations and text inputs—including the first-run prompt—are custom dialogs (Enter/Esc, centred on the owner) instead of system MsgBox/InputBox.
 
 **Export... / Import...**: Export includes unsaved edits; Import parses the file, lists warnings, asks before replacing the active config, and keeps a `.bak`. Closing asks about unsaved changes; if `Settings.ini` changed on disk while the window was open, Save warns before overwriting. **Reload** discards the edits and refreshes the window in place from disk. The settings window opens on the monitor under the pointer and remembers its position for the rest of the run; Esc closes it, and child dialogs cancel with Esc and confirm with Enter from single-line fields.
 
@@ -94,22 +95,23 @@ Classic Win32 `Edit` controls are read with native messages (no clipboard use); 
 ## AI Actions (DeepSeek / compatible endpoints)
 
 Select text and press `Caps+S` to open the action menu near the cursor: a top row with an `AI` chip and the title **Actions**, and a fixed **Enter a prompt…** row plus keyboard hints at the bottom. Pick an action (or select it with `↑`/`↓` and press `Enter`) to send the selection. Seven actions are seeded: **translate, translate to English, explain, summarize, polish, reply, review**. The menu does not take focus, so reading the selection after the click still works.
-- **General assistant**: press `Caps+B` (default binding `b=AiAssistant`) to open a chat that needs no selection and focuses its input area. It supports the same follow-ups, stop, failure recovery and turn cap, uses the current model settings with a built-in general-purpose system prompt, and does not read or write the response cache. Closing clears it.
+- **General assistant**: type a question in the launcher and press `Ctrl+Enter` to ask it directly; when no local result matches, the `Ask AI: query` candidate row sends the question on `Enter`. The assistant never reads the selection, supports follow-ups, stop, failure recovery and the turn cap, uses the current model settings with a built-in general-purpose system prompt, and does not read or write the response cache. Closing clears it. The old default `Caps+B` is no longer part of new configs' default keymap, but the `AiAssistant` adapter can still be bound manually.
 
 - **Prompts are editable**: each action's `Prompt` is the system prompt. An empty value means the built-in localized default (Chinese UI → Chinese, English UI → English). Prompts may contain `{{app}}`, `{{window}}`, `{{clipboard}}`, replaced when the action starts with the source app's process name, window title and clipboard text; a value is read only when its placeholder is present and is clipped by `[AI] MaxInputChars`, and follow-ups reuse the same values.
 - **Context visibility and confirmation**: the result window shows a summary of the context substituted for this conversation below the source (app, window title and a clipboard preview). If an action prompt uses `{{clipboard}}` and the clipboard is nonempty, a confirmation window shows the action and context before sending; cancelling sends nothing, and cache hits do not ask again. No context is read or summarized when no placeholder is used.
 - **Defaults do not read context**: the seven seeded actions and the assistant prompts contain no `{{app}}` / `{{window}}` / `{{clipboard}}`, so by default no extra context is read or summarized. To try it, edit an action prompt to include a placeholder, or enter a temporary prompt with a placeholder from the `Caps+S` menu's **Enter a prompt…** row.
 - **Custom overlays are draggable**: the translation result, AI result/assistant, prompt input and action menu can be moved by holding the header area (title text, the AI chip, etc.); the close, copy and action buttons in the header keep their own actions.
-- **Stable result windows**: the AI result window animates the frame, transcript, composer and footer when content changes; after regenerating/retrying, sending, stopping or focusing the composer, the window keeps its current position instead of moving with later height changes.
+- **Stable result windows**: the AI result window animates the frame, transcript, composer and footer when content changes; after regenerating/retrying, pressing Enter to send, pressing Esc to cancel or focusing the composer, the window keeps its current position instead of moving with later height changes.
 - **Per-action options and pinning**: the action editor in Settings → AI can set a **Model**, **Max tokens** and **Temperature** for that action; blank falls back to the global values. **Pin to top of menu** puts the action first in the Caps+S menu with a `★`; the other actions keep file order.
 - **Scrolling and one-off prompts**: when there are more than 9 actions the menu scrolls with the mouse wheel and shows a thin position bar. The fixed **Enter a prompt…** row at the bottom opens an input window for a one-off custom prompt. The window shows a title and the note that the text will be sent as the system prompt; Enter sends, Shift+Enter inserts a newline, Esc cancels. The selection is read first, so the input window taking focus does not lose it. Custom prompts can use the same placeholders.
-- **Result window**: shows the whole conversation—source, every follow-up and every answer. The top row has the `AI` chip, action name and a “Round n/m” badge; the second row has **Regenerate**, **Copy answer** (the latest final answer) and **Copy all** (the full conversation), or **Retry** on failure. A compact inline chat composer sits at the bottom (“Type a follow-up…” plus **Send**), with Enter to send and Shift+Enter for a newline; while the result window is shown, `Ctrl+Enter` moves focus into the composer, and the composer shows a scrollbar once its text exceeds two lines. Long source text is collapsed by default; use **Expand source** / **Collapse source** in the header row to switch. Collapsing only affects display—Copy all still includes the full source. The transcript scrolls and its text can be selected; the footer shows the current shortcut hint and “Conversation stays in memory”.
-- **Follow-up conversation**: after an answer, type the next instruction in the result window's inline composer and press Enter or **Send**. The request resends the source, earlier answers and the new instruction, and the transcript updates in place and scrolls to the new answer. The conversation is kept in memory only; closing the window or switching actions ends it. You can type while a request is in flight; the Send button becomes **Stop**, and clicking it or pressing Esc cancels the current request (the initial request closes the window; a follow-up or regeneration returns to the previous answer, keeping the draft). A failed round keeps the transcript visible and offers **Retry**; typing new content and sending instead discards the failed round and continues (an initial failure uses the new text as the source). At the `[AI] MaxTurns` cap (default 5, range 1–20, including the first round, Settings → AI) the composer shows “Limit reached”. Follow-ups are not added to prompt history and cannot be saved as actions.
+- **Result window**: shows the whole conversation—source, every follow-up and every answer. The top row has the `AI` chip, action name and a “Round n/m” badge; the second row has **Regenerate**, **Copy answer** (the latest final answer) and **Copy all** (the full conversation), or **Retry** on failure. A compact flat composer matching the launcher sits at the bottom: a `Caps` chip plus the typed text, with no Send/Close/Clear button. Enter sends and Shift+Enter starts a newline; while the result window is shown, `Ctrl+Enter` moves focus into the composer, and the composer shows a scrollbar once its text exceeds one line. Long source text is collapsed by default; use **Expand source** / **Collapse source** in the header row to switch. Collapsing only affects display—Copy all still includes the full source. The transcript scrolls and its text can be selected; the footer shows the current shortcut hint and “Conversation stays in memory”.
+- **Markdown rendering**: final AI answers show common Markdown as rich text: headings, bold/italic/strikethrough, inline code, fenced code blocks, ordered/unordered lists, quotes, rules, GFM pipe tables and `http(s)` links (shown with their text and full URL). Tables support `:` alignment, a shaded header, subtle cell borders and inline formatting inside cells; columns are sized from their content and long cells wrap. A table wider than five columns, or one that cannot fit the window, falls back to a verbatim monospace block. Images show only their alt text and URL and are never fetched; raw HTML is not executed. Only AI answers are rendered; source, follow-up and error blocks stay plain text. **Copy answer** / **Copy all** still copy the original Markdown returned by the model, with code-block indentation and blank lines preserved.
+- **Follow-up conversation**: after an answer, type the next instruction in the result window's inline composer and press Enter. The request resends the source, earlier answers and the new instruction, and the transcript updates in place and scrolls to the new answer. The conversation is kept in memory only; closing the window or switching actions ends it. You can type while a request is in flight; there is no Send/Stop button, and pressing Esc cancels the current request (the initial request closes the window; a follow-up or regeneration returns to the previous answer, keeping the draft). A failed round keeps the transcript visible and offers **Retry**; typing new content and sending instead discards the failed round and continues (an initial failure uses the new text as the source). At the `[AI] MaxTurns` cap (default 5, range 1–20, including the first round, Settings → AI) the composer shows “Limit reached”. Follow-ups are not added to prompt history and cannot be saved as actions.
 - **Prompt history**: `Ctrl+↑`/`Ctrl+↓` in the prompt window walks the last 10 submitted custom prompts. The history is stored in `[AI] PromptHistory` (single-line JSON); Settings → AI shows the count and can clear it. Only one-off prompts are recorded; follow-ups are not.
 - **Save as action**: the prompt window's **Save as action** button opens a small form with a prefilled label and an editable action ID. The action is enabled immediately and appears in the menu; the current prompt is not sent.
 - **Actions can be added or removed**: Settings → AI → Add, or **Save as action** from the prompt window; the list order is the file order, and the Caps+S menu shows pinned actions first. Action names (the `AiAction` argument) allow letters, digits, `_` and `-`, up to 32 characters.
 - **Test connection and cache**: Settings → AI → **Test connection** sends a minimal request using the current form values (BaseUrl, model, API key, timeout) and the proxy mode currently selected on the Basic tab; you do not need to save or enable AI first. **Clear cache** empties the in-memory AI answer cache. The cache only covers the first round; follow-ups and regeneration neither read nor write it.
-- **Transient failures retry once**: timeouts, network errors and HTTP 408/425/429/5xx keep the busy view and retry automatically after about a second; only a second failure shows the error and Retry button. Other 4xx responses, parameter, context-length and parse failures are not retried. A timeout is retried too, so the worst-case wait can approach twice the configured timeout; Stop/Esc cancels a pending retry.
+- **Transient failures retry once**: timeouts, network errors and HTTP 408/425/429/5xx keep the busy view and retry automatically after about a second; only a second failure shows the error and Retry button. Other 4xx responses, parameter, context-length and parse failures are not retried. A timeout is retried too, so the worst-case wait can approach twice the configured timeout; Esc cancels a pending retry.
 - **Disabled by default**: the first enable asks for confirmation. The API key is stored in plain text in `Settings.ini` and exported with the config, so clear it before sharing.
 - **OpenAI-compatible**: `BaseUrl` may be `https://api.deepseek.com` (default), `https://api.openai.com/v1`, a self-hosted gateway, or a local model at `http://127.0.0.1:11434/v1` (Ollama) / `http://127.0.0.1:1234/v1` (LM Studio). Local addresses need no key.
 - **No streaming**: the answer arrives after the request finishes. While it runs, the transcript keeps the conversation with a pending placeholder and the footer shows an animated “Generating…” status; `Esc` cancels. Each input (selection or follow-up) is capped at 4000 characters and output at 800 tokens by default (Settings → AI).
@@ -143,7 +145,44 @@ Prompt=Extract every to-do item from the content below, grouped by owner and due
 ; Temperature=0.2
 ```
 
-The default bindings are `s=AiMenu` (action menu) and `b=AiAssistant` (assistant); bind a single action with `x=AiAction(todo)`. The order of the `[AI.Action.<name>]` sections in the file is the menu order for non-pinned actions; pinned actions come first.
+The default binding is `s=AiMenu` (action menu); the assistant is reached from the launcher instead and no longer occupies `b` by default (you can still bind `b=AiAssistant` manually). Bind a single action with `x=AiAction(todo)`. The order of the `[AI.Action.<name>]` sections in the file is the menu order for non-pinned actions; pinned actions come first.
+
+## Caps Launcher
+
+Press `Caps+Space` to open the **Caps launcher**. The panel releases the Caps layer so the search field gets focus and accepts IME input; use `↑`/`↓` or `PageUp`/`PageDown` to select, `Enter` to run, `Ctrl+K` for additional actions on the current item, and `Esc` to close and return focus to the source window. The tray menu also has **Caps launcher...**. The panel opens horizontally centered on the source window's display. Without a saved position, the search field's vertical center is aligned with the work-area center and the panel shifts up only when the maximum result list would overflow; it shrinks to fit when only a few results are visible.
+
+With an empty query the Home view shows pinned items, recent items and open windows in that order. If there are no pinned or recent items yet, a Common commands suggestion group appears first. Typing switches to one unified, relevance-sorted result list. Sources include:
+
+- **Applications**: user/common Start-menu and desktop shortcuts, UWP/MSIX and registered apps from `shell:AppsFolder`, with duplicate sources merged by target and App Paths aliases added. Matching covers display names, shortcut names, exe names, aliases, light typo tolerance and English word initials.
+- **Windows**: all visible top-level windows plus `[Switch]` named windows and quick-window slots `1..5`. Named/quick identities become aliases on an existing window row. For a running application, `Enter` switches to its most recent same-process window; **Open new window** is available under `Ctrl+K`.
+- **Capslock2 commands**: Settings, Diagnostics, Managed panel, open config/script folder, error log, reload config/script, suspend/resume, rebuild file index, pause/resume clipboard recording, disable in fullscreen, run at startup, About and more.
+- **AI actions**: every enabled `[AI.Action.*]`, the AI assistant and the temporary-prompt entry. Running an AI action on selected text closes the launcher, restores the source window and then uses the existing selection capture path.
+- **Managed entries**: shown with their state and started/stopped accordingly; `Ctrl+K` can open the managed UI or the Managed panel.
+- **Effective keymap for the foreground app**: base plus app-overridden bindings, with the key chord and adapter help; Enter executes the same binding (the launcher's own `Palette` binding is omitted).
+- **Text snippets, custom commands, file names and clipboard history**: enabled snippets/commands, indexed file and folder names, and local clipboard history entries also participate in search; see the extended bullets below for their configuration and actions.
+- A URL or an existing filesystem path typed into the box becomes a direct open result.
+
+Typing also brings local tool results to the top of the search list:
+
+- **RMB uppercase**: a plain amount (commas, optional `¥`/`￥` and a trailing 元-mark are accepted, up to about 999.9 billion, more than two decimals are rounded to cents) immediately shows the financial uppercase form, for example `1234.56` → `壹仟贰佰叁拾肆元伍角陆分`. Explicit forms `大写 1234.56` and `rmb 1234.56` also work. `Enter` copies the uppercase amount; `Ctrl+K` can additionally copy it with the 人民币 prefix.
+- **Calculator**: expressions such as `2+3*4`, `(2+3)*4`, `sqrt(2)`, `round(3.14159,2)` and `50%*200` show the result first and copy it on `Enter`. Operators `+ - * / ^`, parentheses, postfix percent and functions `sqrt`, `abs`, `round`, `floor`, `ceil`, `min`, `max`, `sin`, `cos`, `tan`, `log`, `ln`, `exp` and `pow` are supported; no script code is evaluated.
+- **Unit conversion**: `10 km to mi`, `30 c to f`, `5 gb to mb`, `1 in to cm` and Chinese forms such as `10公里转英里` convert using `to`, `in`, `->`, `→`, `转` or `换成` as the separator. Length, mass, temperature, data size (base 1024) and time are supported; no online exchange rates.
+- **Web search**: only an explicit prefix produces a search item: `g query` (Google), `b query` (Bing), `bd query` (Baidu), or `gh query` (GitHub); `Enter` opens the URL in the default browser. Ordinary local queries are never sent to the web automatically. Templates live in `[WebSearch]` under `g`/`b`/`bd`/`gh`; a URL must be `http(s)` and contain a `{}` placeholder, and an empty value disables that prefix.
+- **Text snippets**: configure `Label`, `Alias` (comma-separated), `Text` and `Enabled` under `[Snippet.<name>]`; in `Text`, `\n`, `\t` and `\\` mean newline, tab and backslash, and `{{date}}`, `{{time}}`, `{{datetime}}` and `{{clipboard}}` placeholders are expanded. Date/time formats are customizable, for example `{{date:yyyy-MM-dd}}`, `{{time:HH:mm:ss}}` and `{{datetime:yyyy-MM-dd HH:mm}}`. After selecting a snippet by label or alias, `Enter` restores the source window and pastes the expanded text; `Ctrl+K` can copy it instead. You can also add, edit and delete snippets in **Settings → Launcher → Text snippets**; an ID cannot be changed after creation.
+- **File search**: `[FileSearch]` has `Enabled=1` by default; with an empty `Dirs` value it indexes Desktop, Documents and Downloads, or accepts semicolon- or pipe-separated folders with environment variables such as `%USERPROFILE%`. Only file/folder names and their parent paths are indexed; file contents are never read. Up to roughly 30,000 items are kept in memory, hidden/system items, directory reparse points and inaccessible folders are skipped, and the index rebuilds after about five minutes. `Exclude` skips common development folders such as `node_modules`, `target` and `build` by directory name (or by absolute path prefix); change or clear it in **Settings → Launcher → File search**. Search supports the `ext:pdf,docx` and `in:Downloads` filters (case-insensitive; quote values that contain spaces); filters only narrow file results while other words still search all categories. Files and folders use their real Windows icons, and files opened during this run get a ranking boost in later searches. Scanning is chunked in the background and keeps the previous index searchable until the rebuild finishes; the launcher footer says when it is showing the previous snapshot. `Enter` opens a file or folder; `Ctrl+K` can reveal its location or copy the path.
+- **Clipboard history**: enabled by default (`[ClipboardHistory]`, `Enabled=1`, `Limit=100`, allowed range 5–500). Only plain text is stored, never images or file lists, and a single text longer than 100,000 characters is skipped. History is kept separately in `%LOCALAPPDATA%\Capslock2\clipboard-history.json`, not in `Settings.ini`. Copied text is searchable; entering `剪贴板`, `clipboard` or `cb` lists recent history. `Enter` copies an entry back to the clipboard without auto-pasting; `Ctrl+K` offers Favorite / Remove favorite, Copy text, Paste into source window and Delete this entry. Favorites are stored separately from ordinary history, do not use its limit, are not evicted, survive Clear clipboard history, and get search priority. Search for Clear clipboard history to clear non-favorite history; Pause/resume clipboard recording pauses new entries for this run only while existing history remains searchable. The same switches, limit and actions are in **Settings → Launcher → Clipboard history**.
+- **Custom commands**: declare `Label`, comma-separated `Alias`, `Program` (a program name or full path without surrounding quotes), `Arguments` (appended verbatim; quoting is yours), optional `WorkingDir`, `RunAsAdmin` and `Enabled` under `[LauncherCommand.<name>]`. Before launch, `Arguments` expands `{{date:format}}`, `{{time:format}}`, `{{datetime:format}}` and `{{clipboard}}` once; add quotes yourself for values with spaces, for example `"{{clipboard}}"`. Arguments are never composed through `cmd.exe`, and this is not an AHK script or plugin runner; `RunAsAdmin=1` uses the Windows elevation prompt. Selecting a result restores the source window and starts the program, and custom commands support pinning and recent use. Manage them in **Settings → Launcher → Custom commands**; an ID cannot be changed after creation.
+- **Direct shortcuts**: write `Snippet(Mail)` or `LauncherCommand(OpenDocs)` in `[Keymap]` (the ID is the section suffix, case-insensitive; quote it if it contains spaces, e.g. `Snippet("My Mail")`). You can also choose **Settings → Launcher**, select the entry and click Set shortcut to capture a chord, or Clear shortcut. This manages only base-layer `[Keymap]` bindings for that entry: setting another chord replaces the old one, a chord already used by another action is rejected with a conflict message, and app-specific `[Keymap_<app>]` overrides are untouched. They paste the snippet or run the command directly without opening the launcher; a missing or disabled target produces a non-modal notice. No default shortcuts are added. Pinned items can be run by current pin order with `PalettePin(1)`, `PalettePin(2)`, … (moving a pinned item up/down changes the slot target).
+
+Built-in Chinese commands and seeded AI actions have pinyin-initial aliases (for example `sz` for Settings and `zj` for Summarize). `Ctrl+K` also offers Pin to Home, Move pinned item up/down, Run as administrator, Open file location, window always-on-top/minimize/maximize or restore/move to display N/close/copy title and similar safe actions; clipboard entries can be favorited/unfavorited. The action page identifies its parent item and the search field stays editable to filter actions; `Esc` or clicking the action-page header returns and restores the original query, selection and scroll position. When a result is reached through an alias, initials or a near spelling, its subtitle adds a short source hint such as “via …” or “initials match”.
+
+Home groups results under **Pinned**, **Recent**, and **Open windows**; once a query is entered the list becomes unified and flat again. Moving the pointer selects a row, right-click opens its actions, and a thin scrollbar appears when there are more rows than fit. The input field is just the Caps chip and the typed text: it has no clear or close buttons. Press Esc to close it. Drag the empty strip at the top or the Caps chip to move the window; the manual position is remembered. Search for **Reset launcher position** or choose the same-name tray item to forget it and restore automatic centering on the source window's display. Pinned and recent IDs are stored as JSON in `[Palette]` `Pinned` and `Recent`; only a manual drag stores screen coordinates as `[x, y]` in `Position`. No search text, window titles or temporary window handles are saved; clipboard history is stored separately in the local data file and not in `Settings.ini`. The Settings window has a new Launcher tab that manages snippets, custom commands, file search and clipboard history. For safety, Exit, Relaunch as administrator and Stop all managed entries are not in the ordinary results. A plugin market is not part of this version.
+
+The launcher's result rows use `[Palette] Renderer=auto` by default: normally they use a single self-drawn canvas (the search box is still a native Edit, the result area is one painted child control with no per-row child controls, and selection changes invalidate only the affected rows). When Windows reports a screen reader running, the launcher automatically switches to the old per-control renderer so assistive technology can read each row. Set `Renderer=canvas` to force the self-drawn renderer or `Renderer=classic` to force the per-control renderer; reload the script after editing.
+
+When AI is enabled and a launcher query has no local results, an `Ask AI: query` candidate row appears. Pressing `Enter` on it sends the original query as the assistant's first user message; pressing `Ctrl+Enter` in the launcher does the same and also works when local results exist. Sending does not read the selection, clipboard, or active-window context; the candidate row is absent while AI is disabled. The conversation stays in the same window: on submit the search input keeps its on-screen rectangle (position, width and border), the results and footer hide, and the chat title, toolbar and transcript grow upward; the search input and chat composer are the same native Edit control, switched in place and kept centered vertically for both search text and follow-ups. In both modes the field is only the Caps chip and the typed text, with no send, clear or close button; in chat Enter sends and Shift+Enter inserts a newline. Without a saved position the search field is centered vertically in the work area; if a saved position is too high, the transcript is capped and scrolled internally first; if the remaining space still cannot fit the chat title and input bar, the window is moved down into the work area and the input no longer keeps its original screen position. Pressing `Esc` in chat closes the whole panel directly instead of returning to search. While generating, `Esc` still cancels the current request first; if a confirmed answer remains, the chat stays open and a further `Esc` closes it.
+
+> The default bindings are `space=Palette` and `alt_space=WindowToggleOnTop`. Existing configs are not migrated automatically: add `space=Palette` under `[Keymap]` to enable the launcher, and if you had `space=WindowToggleOnTop`, change it to `alt_space=WindowToggleOnTop` to keep always-on-top on the old physical chord.
 
 ## Default Keymap
 
@@ -166,7 +205,7 @@ The default bindings are `s=AiMenu` (action menu) and `b=AiAssistant` (assistant
 | `Alt`+`1`–`5` | Bind current window to digit |
 | `tab` | Cycle between same-app windows (e.g. multiple VS Code instances) |
 | `g` | Close active window |
-| `space` | Toggle always-on-top |
+| `Alt`+`Space` | Toggle always-on-top |
 
 Quick-window bindings last only until Capslock2 restarts; use `Alt`+`1..5` again after a restart.
 
@@ -174,9 +213,9 @@ Quick-window bindings last only until Capslock2 restarts; use `Alt`+`1..5` again
 
 | Keys | Action |
 |------|--------|
+| `space` | Open Caps launcher |
 | `t` | Translate selected text |
 | `s` | AI action menu (enable AI first) |
-| `b` | AI assistant (enable AI first) |
 | `c` / `v` | Copy / Paste (Ctrl+Ins / Shift+Ins) |
 | `up` / `down` / `wheel` | Volume control |
 
@@ -213,9 +252,11 @@ Double-tap CapsLock (two taps within 300ms) to enter the **latched modifier laye
 
 Config is never written next to the script, so machine-specific settings stay out of the Git checkout. The default location is fixed, so `--config` is only needed when you want a different path. An existing Startup shortcut is not silently retargeted by a one-off launch without `--config`; to switch configs, launch once with `--config`.
 
-Launch flags: `--config <path>`, `--no-autostart`, `--safe-mode`. `--safe-mode` installs no input hooks or hotkeys, skips `user.ahk`, and leaves auto-start alone; it keeps only the tray, Settings and Diagnostics, which is what you want when the config is broken or the Caps hook misbehaves. The panic hotkey defaults to `Ctrl+Alt+Shift+Esc`: Settings → Basic → Panic key offers `Ctrl+Alt+Shift+Esc` (default), `Ctrl+Alt+Esc`, `Ctrl+Shift+Esc` and Off; a custom chord can still be set with `[Basic] PanicHotkey` (empty disables it). The panic hotkey stays active in safe mode.
+Launch flags: `--config <path>`, `--no-autostart`, `--safe-mode`. `--safe-mode` installs no input hooks, skips `user.ahk`, and leaves auto-start alone; it keeps only the tray, Settings, Diagnostics and the emergency exit hotkey, which is what you want when the config is broken or the Caps hook misbehaves. The panic hotkey defaults to `Ctrl+Alt+Shift+Esc`: Settings → Basic → Panic key offers `Ctrl+Alt+Shift+Esc` (default), `Ctrl+Alt+Esc`, `Ctrl+Shift+Esc` and Off; a custom chord can still be set with `[Basic] PanicHotkey` (empty disables it). The panic hotkey stays active in safe mode.
 
 UI language: Settings → Basic → UI language (Follow Windows / Chinese / English). Saving asks whether to Reload Script immediately; you can also edit `[Basic] Language` and choose tray → **Reload Script**. English covers the tray, Settings, dialogs, Diagnostics, About, Managed panel, translation popup and notifications; INI keys, adapter names and raw Win32/COM errors stay as-is. Adapter help is translated at startup, so a language change **requires Reload Script** to update it.
+
+UI theme: Settings → Basic → UI theme offers Dark or Light, backed by `[Basic] Theme=dark|light` (default `dark`). Saving asks whether to reload the script; colours are read when windows are created, so a full change requires Reload Script. The light palette covers Settings, launcher overlays, dialogs, Diagnostics, the Managed panel, result windows and notifications.
 
 With `SettingMonitor=1` (default), hand-edited `Settings.ini` changes reload in about a second; with `ScriptMonitor=1`, changes under `lib/` prompt for a Reload Script. Both can be turned off in Settings → Basic.
 
@@ -235,7 +276,7 @@ Arguments:    "D:\path\to\capslock2.ahk" --config "D:\config\capslock2\Settings.
 Define "which window belongs to this name" first, then bind the name. The recommended path is the GUI:
 
 1. Settings → **Window** → **Pick window**.
-2. The settings window hides; click the target window (Esc, right-click or a 15s timeout cancels).
+2. The settings window stays visible and a dim overlay covers the screen; click the target window to select it (Esc or right-click cancels).
 3. The dialog pre-fills:
    - **Name**: derived from the process name; editable;
    - **Match**: full path + `ahk_exe` + `ahk_class`;
@@ -292,7 +333,8 @@ n=Window(NotePad)                  ; launch/activate/minimize the NotePad [Switc
 ; --- Capslock2 built-in functions ---
 t=TranslateSelected                ; translate selected text
 g=WindowKill                       ; close active window
-space=WindowToggleOnTop            ; toggle always-on-top
+space=Palette                      ; open the Caps launcher
+alt_space=WindowToggleOnTop        ; toggle always-on-top
 tab=SameWindowSwitch               ; cycle same-app windows
 esc=ToggleSuspend                  ; suspend/resume
 alt_p=ToggleProxy                  ; toggle system proxy
@@ -328,12 +370,14 @@ alt_n=MyFunction(hello, 42)        ; your own function (with args)
 | `QWindow(idx)` | Switch to / minimize the quick-bound window (this run only) | `1=QWindow(1)` |
 | `QWindowBind(idx)` | Bind current window to digit (this run only) | `alt_1=QWindowBind(1)` |
 | `WindowKill()` | Close the active window | `g=WindowKill` |
-| `WindowToggleOnTop()` | Toggle always-on-top | `space=WindowToggleOnTop` |
+| `Palette()` | Open the Caps launcher | `space=Palette` |
+| `WindowToggleOnTop()` | Toggle always-on-top | `alt_space=WindowToggleOnTop` |
 | `SameWindowSwitch()` | Cycle windows of same exe+class | `tab=SameWindowSwitch` |
 | `TranslateSelected()` | Translate selected text (MyMemory API) | `t=TranslateSelected` |
 | `AiMenu()` | Open the AI action menu (enable AI first) | `s=AiMenu` |
-| `AiAssistant()` | Open the AI assistant (no selection needed) | `b=AiAssistant` |
+| `AiAssistant([initial text[, "send"]])` | Open the AI assistant (no selection needed); an initial text prefills the composer, and a second `send` argument sends it immediately. It is no longer in the default keymap; bind it manually | manual `b=AiAssistant` |
 | `AiAction(name)` | Run one AI action; `name` is the `[AI.Action.<name>]` section | `x=AiAction(todo)` |
+| `AiCustomPrompt()` | Open the temporary-prompt input and run AI (AI must be enabled) | `x=AiCustomPrompt` |
 | `ToggleCapsLock()` | Toggle CapsLock (the default short-press action) | `alt_c=ToggleCapsLock` |
 | `ToggleProxy()` | Toggle system proxy on/off | `alt_p=ToggleProxy` |
 | `ToggleSuspend()` | Suspend / resume Capslock2 | `esc=ToggleSuspend` |
@@ -342,6 +386,9 @@ alt_n=MyFunction(hello, 42)        ; your own function (with args)
 | `ManagedPanel()` | Open the Managed status panel | `alt_m=ManagedPanel` |
 | `ManagedStatus(name)` | Notify the current state | `ManagedStatus(Syncthing)` |
 | `ShowDiagnostics()` | Open the diagnostics panel | `alt_d=ShowDiagnostics` |
+| `Snippet(ID)` | Paste a `[Snippet.<ID>]` text snippet directly (without opening the launcher) | `alt_m=Snippet(Mail)` |
+| `LauncherCommand(ID)` | Run a `[LauncherCommand.<ID>]` custom command directly | `alt_d=LauncherCommand(OpenDocs)` |
+| `PalettePin(N)` | Run the Nth currently available pinned item (moving pins changes the slot target) | `alt_1=PalettePin(1)` |
 | `Send(keys)` | Send keystrokes (the only built-in AHK function adapter) | `h=Send({Left})` |
 | `TestPython()` | Run the Python smoke test; custom adapters use `app.python.Run(code)` | `alt_s=TestPython` |
 
@@ -449,7 +496,9 @@ Tray icon turns gray when suspended. Hover shows status, config path (middle-ell
 
 - The Caps layer works only while Caps is held or latched; it is disabled in fullscreen by default (uncheck Settings → Basic → Disable in fullscreen to use it there). Unbound **keyboard** keys are blocked, and classic `Edit` selection is read without touching the clipboard; classic `Edit` password fields are refused.
 - Translation sends the selected text to MyMemory over HTTPS; with AI enabled, AI actions send the selection to the service `[AI] BaseUrl` points to (DeepSeek by default), and each follow-up resends the source, earlier answers and the new instruction. If an action prompt explicitly contains `{{app}}`, `{{window}}` or `{{clipboard}}`, the corresponding app name, window title or clipboard text is also sent; each is read only when its placeholder appears and is clipped by `[AI] MaxInputChars`. Both only run on an explicit key press, password fields are refused, and Capslock2 has no telemetry and never uploads settings or keystrokes. Prompt history, action definitions and settings stay in the local `Settings.ini`; a follow-up conversation is kept in memory for the open result popup only and is never written to the config. Actions whose prompt uses `{{clipboard}}` with nonempty clip text ask for confirmation before sending, showing the action and context; the result window also displays a summary of the context that was substituted.
+- A query is sent off-machine only when you explicitly enter a launcher web-search prefix (default `g`/`b`/`bd`/`gh`) and press Enter; the browser then sends it to that search provider. `[WebSearch]` can disable or change the URLs, a custom `http://` template may be unencrypted, and the browser/provider have their own policies. Capslock2's proxy setting does not govern the browser's later request; ordinary local queries do not use the network.
 - Elevated windows require running Capslock2 as administrator (Windows UIPI); enable Settings → Basic → Run as administrator, save and restart (the next launch asks for UAC), otherwise the Caps layer is unavailable there.
+- Clipboard history is enabled by default; it records plain text only and stores it in plaintext locally in `%LOCALAPPDATA%\Capslock2\clipboard-history.json` (not in `Settings.ini`, never uploaded). Copied passwords, one-time codes or tokens are recorded as well, so turn recording off before sensitive operations. Set `[ClipboardHistory] Enabled=0` to turn it off or change `Limit` to adjust the entry count.
 
 ## Comparison with other tools
 
@@ -459,9 +508,9 @@ Tray icon turns gray when suspended. Hover shows status, config path (middle-ell
 | | Capslock2 | [capslock+](https://github.com/wo52616111/capslock-plus) | [CapsLockX](https://github.com/snolab/CapsLockX) | [Capslock-Plus-Lite](https://github.com/Ori-Replication/Capslock-Plus-Lite-AHK2) |
 |---|---|---|---|---|
 | **Form** | Single AutoHotkey v2 process, Windows 10/11 | AutoHotkey (repo now points to Capslox) | Rust 2.0, cross-platform | Lightweight AutoHotkey v2 text-editing clone |
-| **Key source** | `Settings.ini` + 6-tab GUI | functions/naming convention in the script | config file | hardcoded script |
+| **Key source** | `Settings.ini` + left-nav GUI | functions/naming convention in the script | config file | hardcoded script |
 | **Modifier layers** | Caps / Caps+Alt / Caps+Win | single Caps layer | multiple trigger clusters (layer count unverified) | single layer (text editing) |
-| **GUI settings** | ✅ 6 tabs + two window pickers | — | — | — |
+| **GUI settings** | ✅ Left navigation + two window pickers | — | — | — |
 | **Per-app overrides** | ✅ `[Keymap_app]` | — | — | — |
 | **Translation** | ✅ MyMemory + native selection | ✅ Youdao | — | — |
 | **Python / Managed / Diagnostics** | ✅ | — | — | — |
@@ -476,7 +525,7 @@ Tray icon turns gray when suspended. Hover shows status, config path (middle-ell
 
 ## File Structure
 
-Release zip contents:
+Script-edition release zip contents:
 
 ```
 capslock2.ahk             Entry point (runtime directives, hooks, App().Start())
@@ -501,7 +550,9 @@ icon/
   capslock2-suspend.ico   Tray icon (gray lightning — suspended)
 ```
 
-The user config lives at `%LOCALAPPDATA%\Capslock2\Settings.ini` (or `--config`), not in the zip; the repository also has `tests/` and `tools/`, which are not shipped in the release.
+The standalone `Capslock2-v<version>.exe` is the Ahk2Exe-compiled single-file edition: it embeds the AutoHotkey runtime and both tray icons, can be moved on its own, needs neither `lib/` nor `icon/`, and requires no AutoHotkey installation. There is no editable `user.ahk`; the tray's Reload Script restarts the EXE, and script-change monitoring does not apply.
+
+The user config lives at `%LOCALAPPDATA%\Capslock2\Settings.ini` (or `--config`), is shared by both editions and is not in the zip; the repository also has `tests/` and `tools/`, which are not shipped in the release.
 
 ## Development
 
@@ -510,7 +561,14 @@ The user config lives at `%LOCALAPPDATA%\Capslock2\Settings.ini` (or `--config`)
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
 ```
 
-Architecture: [architecture.md](architecture.md). `lib/user.ahk` is the only user adapter extension point. The release zip contains the runtime (`capslock2.ahk`, `lib/`, `icon/`, `assets/`), `docs/`, README/README-EN, FAQ, CHANGELOG, LICENSE and `Settings.ini.example`; tests and build scripts are not included, so `tools\managed-task-smoke.ps1` only exists in the repository:
+Architecture: [architecture.md](architecture.md). `lib/user.ahk` is the only user adapter extension point. The script-edition release zip contains the runtime (`capslock2.ahk`, `lib/`, `icon/`, `assets/`), `docs/`, README/README-EN, FAQ, CHANGELOG, LICENSE and `Settings.ini.example`; tests and build scripts are not included, so `tools\managed-task-smoke.ps1` only exists in the repository:
+
+```powershell
+# Build the script zip + standalone EXE (downloads a pinned Ahk2Exe; -SkipExe skips the EXE)
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.3.0
+```
+
+On the first build, `tools/get-ahk2exe.ps1` downloads the official Ahk2Exe to `.tools/ahk2exe` (uses `gh` or a network connection); offline builds can pass `-Ahk2ExePath` for an existing compiler and `-BaseExe` for the AutoHotkey 64-bit base.
 
 ```powershell
 # Scheduled-task smoke test (repository, normal terminal)
@@ -521,5 +579,5 @@ powershell -File tools\managed-task-smoke.ps1
 
 - Latest: [GitHub Releases](https://github.com/matrix1001/Capslock2/releases/latest)
 - Issues and feedback: [GitHub Issues](https://github.com/matrix1001/Capslock2/issues)
-- Each release ships `Capslock2-v<version>.zip` plus `SHA256SUMS.txt`; the zip contains the script, `lib/`, icons, feature GIFs and docs, and requires AutoHotkey v2.0.33+.
-- Release flow: prepare on the development branch, test, add one release commit on `main` (keeping existing release history), tag, push. No exe is bundled.
+- Each release ships a standalone `Capslock2-v<version>.exe`, the script edition `Capslock2-v<version>.zip`, and `SHA256SUMS.txt`. The EXE runs without installing AutoHotkey; the zip contains `capslock2.ahk`, `lib/`, icons, feature GIFs and docs, and requires AutoHotkey v2.0.33+.
+- Release flow: prepare on the development branch, test, add one release commit on `main` (keeping existing release history), tag, push.

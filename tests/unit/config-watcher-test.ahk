@@ -95,6 +95,24 @@ TestMain() {
     watcher.Poll()
     Assert.Equal(scriptCounter.Calls, 1, "Poll still checks both without repeating")
 
+    ; Scripts use the native 100ns write time plus size, so a same-size rewrite
+    ; in the same second is still a change.
+    WriteText(dir . "\new.ahk", "# CHANGED`n")
+    tasks.events["script.watch"].Call()
+    Assert.Equal(scriptCounter.Calls, 2, "rapid same-size script edit detected")
+
+    ; A rapid same-size rewrite can keep FileGetTime's second and the size
+    ; identical. The content fingerprint must still see the new bytes.
+    WriteText(cfgPath, "[Basic]`nAdmin=1`nExtra=abc`n")
+    watcher.Touch()
+    tasks.events["config.watch"].Call()
+    Assert.Equal(settingsCounter.Calls, 1, "touched baseline for rapid edit")
+    WriteText(cfgPath, "[Basic]`nAdmin=1`nExtra=xyz`n")
+    tasks.events["config.watch"].Call()
+    Assert.Equal(settingsCounter.Calls, 2, "rapid same-size config edit detected")
+    tasks.events["config.watch"].Call()
+    Assert.Equal(settingsCounter.Calls, 2, "rapid edit does not fire again")
+
     watcher.Stop()
     Assert.Equal(tasks.events.Count, 0, "watch tasks cancelled")
 
@@ -104,4 +122,10 @@ TestMain() {
     try DirDelete(dir)
 
     Assert.Done()
+}
+
+WriteText(path, text) {
+    handle := FileOpen(path, "w", "UTF-8-RAW")
+    handle.Write(text)
+    handle.Close()
 }

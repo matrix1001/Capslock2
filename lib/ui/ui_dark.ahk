@@ -27,15 +27,30 @@ class UiDark {
             }
         }
         UiDark._available := UiDark._setPreferred != 0
-        UiDark.ForceDark()
+        UiDark._ApplyPreference()
         return UiDark._available
     }
 
     static ForceDark() {
+        UiDark._SetAppMode(2)
+    }
+
+    static ForceLight() {
+        UiDark._SetAppMode(3)
+    }
+
+    static _SetAppMode(mode) {
         if UiDark._setPreferred
-            DllCall(UiDark._setPreferred, "Int", 2, "Int")
+            DllCall(UiDark._setPreferred, "Int", mode, "Int")
         if UiDark._flush
             DllCall(UiDark._flush)
+    }
+
+    static _ApplyPreference() {
+        if (UiTheme.CurrentTheme = "light")
+            UiDark.ForceLight()
+        else
+            UiDark.ForceDark()
     }
 
     ; Call after all controls exist and before Show. AfterShow repeats the mode
@@ -43,7 +58,7 @@ class UiDark {
     ; sometimes leaves buttons, tabs and list headers in the light theme.
     static Apply(gui) {
         UiDark.Init()
-        UiDark.ForceDark()
+        UiDark._ApplyPreference()
         try gui.BackColor := "c" . UiTheme.Bg
         UiDark._SetTitle(gui.Hwnd)
         for hwnd, ctrl in gui {
@@ -52,7 +67,7 @@ class UiDark {
     }
 
     static AfterShow(gui) {
-        UiDark.ForceDark()
+        UiDark._ApplyPreference()
         UiDark._SetTitle(gui.Hwnd)
         try DllCall("user32\UpdateWindow", "Ptr", gui.Hwnd)
     }
@@ -61,32 +76,39 @@ class UiDark {
     ; black on Windows 11 23H2). Callers that draw the caption in an adjacent
     ; Text control can opt into the dark box explicitly.
     static ThemeCheckBox(ctrl) {
-        UiDark._Theme(ctrl.Hwnd, "DarkMode_Explorer")
+        if (UiTheme.CurrentTheme = "light")
+            UiDark._Theme(ctrl.Hwnd, "")
+        else
+            UiDark._Theme(ctrl.Hwnd, "DarkMode_Explorer")
     }
 
     static _Control(ctrl) {
         kind := ctrl.Type
         hwnd := ctrl.Hwnd
+        light := (UiTheme.CurrentTheme = "light")
         switch kind {
             case "Button", "Text", "Tab3", "Tab", "ListBox", "UpDown":
-                UiDark._Theme(hwnd, "DarkMode_Explorer")
+                UiDark._Theme(hwnd, light ? "" : "DarkMode_Explorer")
             case "CheckBox":
                 return
             case "DDL", "ComboBox":
-                UiDark._Theme(hwnd, "DarkMode_CFD")
+                UiDark._Theme(hwnd, light ? "" : "DarkMode_CFD")
             case "Edit":
                 style := DllCall("user32\GetWindowLongPtrW", "Ptr", hwnd, "Int", -16, "Ptr")
                 try ctrl.Opt("+Background" . UiTheme.ControlBg)
-                UiDark._Theme(hwnd, (style & 0x200004) ? "DarkMode_Explorer" : "DarkMode_CFD")
+                if light
+                    UiDark._Theme(hwnd, "")
+                else
+                    UiDark._Theme(hwnd, (style & 0x200004) ? "DarkMode_Explorer" : "DarkMode_CFD")
             case "ListView":
-                UiDark._Theme(hwnd, "DarkMode_Explorer")
+                UiDark._Theme(hwnd, light ? "" : "DarkMode_Explorer")
                 back := UiDark.ColorRef(UiTheme.Bg)
                 fore := UiDark.ColorRef(UiTheme.TextPrimary)
                 SendMessage(0x1001, 0, back, hwnd)
                 SendMessage(0x1024, 0, fore, hwnd)
                 SendMessage(0x1026, 0, back, hwnd)
                 header := SendMessage(0x101F, 0, 0, hwnd)
-                if header {
+                if (header and not light) {
                     UiDark._Theme(header, "DarkMode_ItemsView")
                     UiDark._SubclassList(ctrl, header)
                 }
@@ -160,7 +182,7 @@ class UiDark {
 
     static _SetTitle(hwnd) {
         value := Buffer(4, 0)
-        NumPut("Int", 1, value, 0)
+        NumPut("Int", UiTheme.CurrentTheme = "light" ? 0 : 1, value, 0)
         hr := 0
         try hr := DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "Int", 20, "Ptr", value, "Int", 4, "Int")
         if hr != 0

@@ -11,6 +11,8 @@
 #Include ..\..\lib\platform\system.ahk
 #Include ..\..\lib\services\config_store.ahk
 #Include ..\..\lib\services\keymap.ahk
+#Include ..\..\lib\services\launcher_snippets.ahk
+#Include ..\..\lib\services\launcher_actions.ahk
 #Include ..\..\lib\ui\ui_theme.ahk
 #Include ..\..\lib\ui\ui_placement.ahk
 #Include ..\..\lib\ui\ui_text.ahk
@@ -39,7 +41,21 @@ TestMain() {
     service := KeymapService(registry, config, NullReporter())
 
     Assert.Equal(service.Warnings().Length, 0, "full fixture has no warnings")
-    Assert.Equal(registry.Names().Length, 20, "all built-in adapters registered")
+    Assert.Equal(registry.Names().Length, 25, "all built-in adapters registered")
+    Assert.True(IsObject(registry.Get("Palette")), "launcher adapter registered")
+    Assert.True(IsObject(registry.Get("PalettePin")), "pinned-slot shortcut adapter registered")
+    Assert.True(IsObject(registry.Get("Snippet")), "snippet shortcut adapter registered")
+    Assert.True(IsObject(registry.Get("LauncherCommand")), "custom-command shortcut adapter registered")
+    snippetBinding := Keymap.Parse("Snippet(Mail)")
+    Assert.True(snippetBinding.Ok and registry.Validate(snippetBinding.Expr).Ok,
+        "snippet shortcut keymap validates")
+    commandBinding := Keymap.Parse("LauncherCommand(OpenDocs)")
+    Assert.True(commandBinding.Ok and registry.Validate(commandBinding.Expr).Ok,
+        "custom-command shortcut keymap validates")
+    pinBinding := Keymap.Parse("PalettePin(1)")
+    Assert.True(pinBinding.Ok and registry.Validate(pinBinding.Expr).Ok,
+        "pinned-slot shortcut keymap validates")
+    Assert.True(IsObject(registry.Get("AiCustomPrompt")), "custom-prompt adapter registered")
     Assert.True(IsObject(registry.Get("AiMenu")), "AI menu adapter registered")
     Assert.True(IsObject(registry.Get("AiAssistant")), "AI assistant adapter registered")
     Assert.True(IsObject(registry.Get("AiAction")), "AI action adapter registered")

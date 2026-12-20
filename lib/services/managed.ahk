@@ -9,6 +9,8 @@ class ManagedService {
     _byName := Map()
     _pending := Map()
     _listeners := []
+    _generation := 0
+    _opSeq := 0
 
     __New(config, process, reporter, tasks) {
         this._config := config
@@ -23,20 +25,31 @@ class ManagedService {
     }
 
     Reload() {
-        ; A reload can happen while an action is still waiting (the settings
-        ; window saves, the tray reloads, the watcher fires). Keep those names
-        ; locked so the same entry cannot be started twice, and let the
-        ; in-flight action write its result into the reloaded entry.
-        inFlight := this._pending.Clone()
+        ; A reload can happen while an action is queued or polling. Only an
+        ; operation whose target definition is unchanged survives: it keeps the
+        ; lock and later writes into the new entry. A changed/removed definition
+        ; cancels the old operation (its timer callbacks check the token and
+        ; generation), so it can never start an obsolete target or mark the new
+        ; definition Running/Stopped.
+        inFlight := this._pending
+        for key, op in inFlight
+            op.Cancelled := true
+        this._generation += 1
         this._entries := this._config.GetManagedEntries()
         this._byName := Map()
         this._pending := Map()
         for entry in this._entries {
-            this._byName[StrLower(entry["Name"])] := entry
-            if inFlight.Has(entry["Name"]) {
-                action := inFlight[entry["Name"]]
-                this._pending[entry["Name"]] := action
-                entry["State"] := action = "start" ? "StartPending" : "StopPending"
+            key := StrLower(entry["Name"])
+            this._byName[key] := entry
+            if inFlight.Has(key) {
+                op := inFlight[key]
+                if (op.Definition != this._DefinitionKey(entry))
+                    continue
+                op.Cancelled := false
+                op.Generation := this._generation
+                op.Name := entry["Name"]
+                this._pending[key] := op
+                entry["State"] := op.Action = "start" ? "StartPending" : "StopPending"
                 entry["Detail"] := Strings.T("已排队")
             }
         }
@@ -45,7 +58,7 @@ class ManagedService {
 
     Refresh() {
         for entry in this._entries {
-            if this._pending.Has(entry["Name"])
+            if this._pending.Has(StrLower(entry["Name"]))
                 continue
             probed := this._SafeProbe(entry)
             entry["State"] := probed.State
@@ -150,61 +163,124 @@ class ManagedService {
         entry := this._Find(name)
         if not IsObject(entry)
             return Result.FailWith("bad_config", Strings.T("后台托管条目不存在"), name)
-        if this._pending.Has(entry["Name"])
+        key := StrLower(entry["Name"])
+        if this._pending.Has(key)
             return Result.FailWith("busy", Strings.T("已有操作在执行"), name)
 
         target := action = "start" ? "Running" : "Stopped"
         if (entry["State"] = target)
             return Result.Success("noop")
 
-        this._pending[entry["Name"]] := action
+        op := {
+            Token: ++this._opSeq,
+            Name: entry["Name"],
+            NameKey: key,
+            Action: action,
+            Definition: this._DefinitionKey(entry),
+            Generation: this._generation,
+            Cancelled: false,
+            Expected: target,
+            TimeoutMs: 0,
+            TimeoutFailure: "",
+            Deadline: 0,
+            ServicePid: 0,
+            CodeFile: "",
+            OutFile: ""
+        }
+        this._pending[key] := op
         entry["State"] := action = "start" ? "StartPending" : "StopPending"
         entry["Detail"] := Strings.T("已排队")
         this._Changed()
-        this._tasks.Once(() => this._RunAction(entry, action))
+        this._tasks.Once(() => this._RunAction(op))
         return Result.Success("queued")
     }
 
-    _RunAction(entry, action) {
-        name := entry["Name"]
-        outcome := action = "start" ? this._DoStart(entry) : this._DoStop(entry)
-        ; The entry may have been replaced by Reload() while the action waited;
-        ; write through to the current definition instead of the captured one.
-        current := this._Find(name)
-        if not IsObject(current)
-            current := entry
-
-        if not outcome.Ok {
-            current["State"] := "Error"
-            current["Detail"] := outcome.Failure.Message
-            this._pending.Delete(name)
-            this._Changed()
-            this._reporter.Warn(Strings.T("后台托管 ") . name . " " . (action = "start" ? Strings.T("启动失败：") : Strings.T("停止失败：")) . outcome.Failure.Message)
-            return
-        }
-
-        expected := action = "start" ? "Running" : "Stopped"
-        final := this._WaitFor(entry, expected, this._TimeoutFor(entry))
-        current["State"] := final.State
-        current["Detail"] := final.Detail
-        this._pending.Delete(name)
-        this._Changed()
-        if (final.State != expected)
-            this._reporter.Warn(name . (action = "start" ? Strings.T(" 未能启动：") : Strings.T(" 未能停止：")) . final.Detail)
+    _DefinitionKey(entry) {
+        return entry["Kind"] . "|" . entry["Process"] . "|" . entry["Task"] . "|"
+            . entry["Service"] . "|" . entry["StartCommand"] . "|" . entry["StopCommand"]
     }
 
-    _WaitFor(entry, expected, timeoutMs) {
-        deadline := A_TickCount + timeoutMs
-        loop {
-            probed := this._SafeProbe(entry)
-            if (probed.State = expected)
-                return probed
-            if (A_TickCount >= deadline) {
-                probed.Detail := probed.Detail . " (no change after " . Round(timeoutMs / 1000) . "s)"
-                return probed
-            }
-            Sleep(150)
+    _IsCurrent(op) {
+        if op.Cancelled
+            return false
+        key := op.NameKey
+        if not this._pending.Has(key) or this._pending[key].Token != op.Token
+            return false
+        entry := this._Find(op.Name)
+        return IsObject(entry) and this._DefinitionKey(entry) = op.Definition
+    }
+
+    _ClearPending(op) {
+        key := op.NameKey
+        if (this._pending.Has(key) and this._pending[key].Token = op.Token)
+            this._pending.Delete(key)
+    }
+
+    _RunAction(op) {
+        if not this._IsCurrent(op)
+            return
+        entry := this._Find(op.Name)
+        if not IsObject(entry)
+            return
+        if (op.Action = "start")
+            this._BeginStart(op, entry)
+        else
+            this._BeginStop(op, entry)
+    }
+
+    ; Polling is done from TaskHost timers so a slow start/stop never sleeps
+    ; inside the UI thread. Each tick re-checks the operation token; Reload can
+    ; cancel the operation between ticks.
+    _BeginWait(op, entry, expected, timeoutMs, timeoutFailure := "") {
+        op.Expected := expected
+        op.TimeoutMs := timeoutMs
+        op.TimeoutFailure := timeoutFailure
+        op.Deadline := A_TickCount + timeoutMs
+        this._PollWait(op)
+    }
+
+    _PollWait(op) {
+        if not this._IsCurrent(op)
+            return
+        entry := this._Find(op.Name)
+        if not IsObject(entry)
+            return
+        probed := this._SafeProbe(entry)
+        if (probed.State = op.Expected) {
+            this._CompleteProbe(op, entry, probed)
+            return
         }
+        if (A_TickCount >= op.Deadline) {
+            if (op.TimeoutFailure != "") {
+                this._CompleteFailure(op, entry, Failure("timeout", op.TimeoutFailure, entry["Name"]))
+                return
+            }
+            probed.Detail := probed.Detail . " (no change after " . Round(op.TimeoutMs / 1000) . "s)"
+            this._CompleteProbe(op, entry, probed)
+            return
+        }
+        this._tasks.Once(() => this._PollWait(op), 150)
+    }
+
+    _CompleteProbe(op, entry, final) {
+        if not this._IsCurrent(op)
+            return
+        entry["State"] := final.State
+        entry["Detail"] := final.Detail
+        this._ClearPending(op)
+        this._Changed()
+        if (final.State != op.Expected)
+            this._reporter.Warn(entry["Name"] . (op.Action = "start" ? Strings.T(" 未能启动：") : Strings.T(" 未能停止：")) . final.Detail)
+    }
+
+    _CompleteFailure(op, entry, fail) {
+        if not this._IsCurrent(op)
+            return
+        entry["State"] := "Error"
+        entry["Detail"] := fail.Message
+        this._ClearPending(op)
+        this._Changed()
+        this._reporter.Warn(Strings.T("后台托管 ") . entry["Name"] . " " . (op.Action = "start" ? Strings.T("启动失败：") : Strings.T("停止失败：")) . fail.Message)
     }
 
     _TimeoutFor(entry) {
@@ -317,68 +393,86 @@ class ManagedService {
     }
 
     ; === Actions ===
-    _DoStart(entry) {
+    _BeginStart(op, entry) {
         switch entry["Kind"] {
             case "process":
-                if (entry["StartCommand"] = "")
-                    return Result.FailWith("bad_config", Strings.T("StartCommand 为空"), entry["Name"])
+                if (entry["StartCommand"] = "") {
+                    this._CompleteFailure(op, entry, Failure("bad_config", Strings.T("StartCommand 为空"), entry["Name"]))
+                    return
+                }
                 try this._process.RunHidden(entry["StartCommand"])
-                catch as e
-                    return Result.FailWith(this._MapError(e).Code, e.Message, entry["Name"])
-                return Result.Success()
+                catch as e {
+                    mapped := this._MapError(e)
+                    this._CompleteFailure(op, entry, Failure(mapped.Code, e.Message, entry["Name"]))
+                    return
+                }
+                this._BeginWait(op, entry, "Running", this._TimeoutFor(entry))
             case "task":
                 try this._GetTask(entry["Task"]).Run("")
-                catch as e
-                    return Result.FailWith(this._MapError(e).Code, e.Message, entry["Name"])
-                return Result.Success()
+                catch as e {
+                    mapped := this._MapError(e)
+                    this._CompleteFailure(op, entry, Failure(mapped.Code, e.Message, entry["Name"]))
+                    return
+                }
+                this._BeginWait(op, entry, "Running", this._TimeoutFor(entry))
             case "service":
-                return this._ServiceElevated(entry["Service"], "start")
+                this._BeginServiceCommand(op, entry)
             default:
-                return Result.FailWith("bad_config", Strings.T("Kind 无效"), entry["Name"])
+                this._CompleteFailure(op, entry, Failure("bad_config", Strings.T("Kind 无效"), entry["Name"]))
         }
     }
 
-    _DoStop(entry) {
+    _BeginStop(op, entry) {
         switch entry["Kind"] {
             case "process":
-                return this._KillProcess(entry["Process"], entry["StopCommand"])
+                name := entry["Process"]
+                if not this._process.Exists(name) {
+                    this._BeginWait(op, entry, "Stopped", this._TimeoutFor(entry))
+                    return
+                }
+                if (entry["StopCommand"] != "") {
+                    try this._process.RunHidden(entry["StopCommand"])
+                    catch as e {
+                        mapped := this._MapError(e)
+                        this._CompleteFailure(op, entry, Failure(mapped.Code, e.Message, name))
+                        return
+                    }
+                    this._BeginWait(op, entry, "Stopped", 15000, Strings.T("进程 15 秒后仍在运行"))
+                    return
+                }
+                try this._process.Kill(name)
+                catch as e {
+                    mapped := this._MapError(e)
+                    this._CompleteFailure(op, entry, Failure(mapped.Code, e.Message, name))
+                    return
+                }
+                this._BeginWait(op, entry, "Stopped", 3000, Strings.T("进程 3 秒后仍在运行"))
             case "task":
                 try this._GetTask(entry["Task"]).Stop(0)
-                catch as e
-                    return Result.FailWith(this._MapError(e).Code, e.Message, entry["Name"])
-                return Result.Success()
+                catch as e {
+                    mapped := this._MapError(e)
+                    this._CompleteFailure(op, entry, Failure(mapped.Code, e.Message, entry["Name"]))
+                    return
+                }
+                this._BeginWait(op, entry, "Stopped", this._TimeoutFor(entry))
             case "service":
-                return this._ServiceElevated(entry["Service"], "stop")
+                this._BeginServiceCommand(op, entry)
             default:
-                return Result.FailWith("bad_config", Strings.T("Kind 无效"), entry["Name"])
+                this._CompleteFailure(op, entry, Failure("bad_config", Strings.T("Kind 无效"), entry["Name"]))
         }
     }
 
-    _KillProcess(name, stopCommand := "") {
-        if not this._process.Exists(name)
-            return Result.Success()
-        if (stopCommand != "") {
-            try this._process.RunHidden(stopCommand)
-            catch as e
-                return Result.FailWith(this._MapError(e).Code, e.Message, name)
-            if this._process.WaitForExit(name, 15)
-                return Result.Success()
-            return Result.FailWith("timeout", Strings.T("进程 15 秒后仍在运行"), name)
+    _BeginServiceCommand(op, entry) {
+        service := entry["Service"]
+        if (service = "") {
+            this._CompleteFailure(op, entry, Failure("bad_config", Strings.T("Service 为空"), "managed"))
+            return
         }
-        try this._process.Kill(name)
-        catch as e
-            return Result.FailWith(this._MapError(e).Code, e.Message, name)
-        if this._process.WaitForExit(name, 3)
-            return Result.Success()
-        return Result.FailWith("timeout", Strings.T("进程 3 秒后仍在运行"), name)
-    }
-
-    _ServiceElevated(service, action) {
-        if (service = "")
-            return Result.FailWith("bad_config", Strings.T("Service 为空"), "managed")
         ; cmd metacharacters would break (or inject into) the wrapper below.
-        if RegExMatch(service, '[&|<>^%!"`r`n]')
-            return Result.FailWith("bad_config", Strings.T("Service 名称包含不支持的字符"), "managed")
+        if RegExMatch(service, '[&|<>^%!"`r`n]') {
+            this._CompleteFailure(op, entry, Failure("bad_config", Strings.T("Service 名称包含不支持的字符"), "managed"))
+            return
+        }
 
         rnd := Random(100000, 999999)
         codeFile := Format("{}\capslock2_sc_{}.code", A_Temp, rnd)
@@ -386,22 +480,93 @@ class ManagedService {
         ; ProcessExitCode is not available for an elevated *RunAs launch, so the
         ; elevated cmd writes %ERRORLEVEL% to a file. /v:on makes !ERRORLEVEL!
         ; expand after sc.exe ran instead of while the line is parsed.
-        command := 'cmd.exe /v:on /c ""' . A_WinDir . '\System32\sc.exe" ' . action
+        command := 'cmd.exe /v:on /c ""' . A_WinDir . '\System32\sc.exe" ' . op.Action
             . ' "' . service . '" > "' . outFile . '" 2>&1 & echo !ERRORLEVEL! > "' . codeFile . '""'
         try {
             pid := this._process.RunElevated(command)
-            if not this._process.WaitForExit(pid, 30) {
-                this._process.KillTree(pid)
-                return Result.FailWith("timeout", Strings.T("提权/服务命令超时"), service)
-            }
-            output := FileExist(outFile) ? Trim(FileRead(outFile, "UTF-8"), "`r`n ") : ""
-            return ManagedService.ServiceExitResult(this._ReadExitCode(codeFile), output, service)
         } catch as e {
             mapped := this._MapError(e)
-            return Result.FailWith(mapped.Code, e.Message, service)
-        } finally {
-            try FileDelete(codeFile)
-            try FileDelete(outFile)
+            this._CompleteFailure(op, entry, Failure(mapped.Code, e.Message, service))
+            return
+        }
+        op.ServicePid := pid
+        op.CodeFile := codeFile
+        op.OutFile := outFile
+        op.Deadline := A_TickCount + 30000
+        op.TimeoutMs := 30000
+        this._PollServiceCommand(op)
+    }
+
+    _PollServiceCommand(op) {
+        if not this._IsCurrent(op) {
+            this._OrphanService(op)
+            return
+        }
+        entry := this._Find(op.Name)
+        if not IsObject(entry)
+            return
+        if (op.ServicePid and this._process.Exists(op.ServicePid)) {
+            if (A_TickCount >= op.Deadline) {
+                killed := false
+                try killed := this._process.KillTree(op.ServicePid)
+                catch
+                    killed := false
+                if killed
+                    this._DeleteServiceFiles(op)
+                this._CompleteFailure(op, entry, Failure("timeout", Strings.T("提权/服务命令超时"), entry["Service"]))
+                return
+            }
+            this._tasks.Once(() => this._PollServiceCommand(op), 150)
+            return
+        }
+        ; The elevated helper exited (or never got a PID). Its temp files are
+        ; read and removed only now, after the process is confirmed gone.
+        outcome := ""
+        try {
+            output := FileExist(op.OutFile) ? Trim(FileRead(op.OutFile, "UTF-8"), "`r`n ") : ""
+            outcome := ManagedService.ServiceExitResult(this._ReadExitCode(op.CodeFile), output, entry["Service"])
+        } catch as e {
+            mapped := this._MapError(e)
+            outcome := Result.FailWith(mapped.Code, e.Message, entry["Service"])
+        }
+        this._DeleteServiceFiles(op)
+        if not outcome.Ok {
+            this._CompleteFailure(op, entry, outcome.Failure)
+            return
+        }
+        this._BeginWait(op, entry, op.Action = "start" ? "Running" : "Stopped", this._TimeoutFor(entry))
+    }
+
+    ; A reload may cancel an operation while its elevated helper is still
+    ; running. Keep sweeping without writing state so temp files are removed
+    ; only after the process exits (or after a confirmed kill).
+    _OrphanService(op) {
+        if (op.CodeFile = "")
+            return
+        if (op.ServicePid and this._process.Exists(op.ServicePid)) {
+            if (A_TickCount >= op.Deadline) {
+                killed := false
+                try killed := this._process.KillTree(op.ServicePid)
+                catch
+                    killed := false
+                if killed
+                    this._DeleteServiceFiles(op)
+                return
+            }
+            this._tasks.Once(() => this._OrphanService(op), 150)
+            return
+        }
+        this._DeleteServiceFiles(op)
+    }
+
+    _DeleteServiceFiles(op) {
+        if (op.CodeFile != "") {
+            try FileDelete(op.CodeFile)
+            op.CodeFile := ""
+        }
+        if (op.OutFile != "") {
+            try FileDelete(op.OutFile)
+            op.OutFile := ""
         }
     }
 

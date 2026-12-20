@@ -6,10 +6,12 @@
 #Include ..\..\lib\core\text.ahk
 #Include ..\..\lib\core\schema.ahk
 #Include ..\..\lib\core\layers.ahk
+#Include ..\..\lib\core\keymap.ahk
 #Include ..\..\lib\vendor\json.ahk
 #Include ..\..\lib\core\json.ahk
 #Include ..\..\lib\services\config_store.ahk
 #Include ..\..\lib\services\ai.ahk
+#Include ..\..\lib\services\launcher_shortcuts.ahk
 #Include ..\..\lib\ui\ui_theme.ahk
 #Include ..\..\lib\ui\ui_placement.ahk
 #Include ..\..\lib\ui\ui_text.ahk

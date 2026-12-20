@@ -17,3 +17,25 @@ class ConfigPaths {
         return base . "\" . path
     }
 }
+
+; A script launch needs the AutoHotkey interpreter in front of the script path;
+; an Ahk2Exe-compiled EXE must be launched directly. Keep those decisions pure so
+; they can be tested without compiling the app.
+class RuntimeLaunch {
+    static Command(compiled, ahkPath, scriptPath, extraArgs := "") {
+        if compiled
+            return '"' . scriptPath . '"' . extraArgs
+        target := (ahkPath = "") ? scriptPath : ahkPath
+        return '"' . target . '" "' . scriptPath . '"' . extraArgs
+    }
+
+    static WatchDirs(compiled, scriptDir) {
+        if compiled
+            return []
+        return [scriptDir . "\lib"]
+    }
+
+    static WatchRoot(compiled, scriptPath) {
+        return compiled ? "" : scriptPath
+    }
+}

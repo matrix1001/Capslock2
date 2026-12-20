@@ -48,8 +48,8 @@ class AiChatPopup {
     static ButtonH := 26
     static ButtonGap := 8
     static ComposerGap := 10
-    static ComposerHeight := 50
-    static ComposerVisibleLines := 2
+    static ComposerHeight := 36
+    static ComposerVisibleLines := 1
     static ComposerRadius := 10
     static SendW := 56
     static SendH := 30
@@ -73,6 +73,7 @@ class AiChatPopup {
     _copyAllBtn := ""
     _composerBorder := ""
     _composerPanel := ""
+    _composerChip := ""
     _edit := ""
     _placeholder := ""
     _sendBtn := ""
@@ -120,12 +121,43 @@ class AiChatPopup {
     _overflow := false
     _measureHdc := 0
     _measureFont := 0
+    _measureFonts := ""
     _measureCache := ""
+    _embedded := false
+    _embeddedHost := ""
+    _embeddedLayout := ""
+    _embeddedInputTop := 0
+    _composerY := 0
+    _layoutPad := 0
+    _layoutComposerH := 0
+    _composerVisibleLines := AiChatPopup.ComposerVisibleLines
+    _sharedEdit := false
+    _flatComposer := false
+    _embeddedEditX := 0
+    _embeddedEditW := 0
+    _embeddedEditH := 0
+    _embeddedEditDY := 0
 
     __New(tasks, hotkeys) {
         this._tasks := tasks
         this._hotkeys := hotkeys
         this._keyHandler := this._OnKeyDown.Bind(this)
+    }
+
+    AttachEmbedded(hostOwner, hostGui, workTop := 0, workBottom := 0, layout := "") {
+        if not IsObject(hostOwner) or not IsObject(hostGui) or IsObject(this._gui)
+            return false
+        this._embeddedHost := hostOwner
+        this._embeddedLayout := layout
+        this._Create(hostGui)
+        if (workTop != 0)
+            this._workTop := workTop
+        if (workBottom != 0)
+            this._workBottom := workBottom
+        this._shown := false
+        this._resizing := false
+        this._motionFrom := ""
+        return true
     }
 
     SetOnDismiss(fn) {
@@ -166,6 +198,21 @@ class AiChatPopup {
         if not IsObject(this._gui)
             this._Create()
         this._PrepareView(view)
+        if this._embedded {
+            oldControls := this._shown ? this._CaptureMotion() : ""
+            if not this._shown
+                this._shown := true
+            this._resizing := false
+            this._motionFrom := ""
+            this._ApplyLayout(false)
+            this._NotifyEmbeddedLayout(oldControls)
+            this._ApplyScrollBarState()
+            this._ApplyComposerScrollBarState()
+            this._ApplyScroll()
+            this._SyncBusy()
+            this._SyncKeys()
+            return
+        }
         if this._shown
             this._motionFrom := this._CaptureMotion()
         this._ApplyLayout(false)
@@ -178,6 +225,54 @@ class AiChatPopup {
         this._ApplyScroll()
         this._SyncKeys()
         this._SyncBusy()
+    }
+
+    _NotifyEmbeddedLayout(oldControls := "") {
+        if (not this._embedded or not IsObject(this._embeddedHost))
+            return
+        if not IsObject(oldControls) {
+            ; First embedded layout: controls are already at their final
+            ; geometry. The host reveals the final window by shrinking only
+            ; its visible top region, so no native child moves during the
+            ; introduction.
+            if (this._embeddedInputTop != 0) {
+                try this._embeddedHost.OnAiChatLayout(this._winH,
+                    {Old: [], New: [], Intro: true})
+            } else {
+                try this._embeddedHost.OnAiChatLayout(this._winH)
+            }
+            return
+        }
+        motion := ""
+        if oldControls.Length {
+            newControls := this._CaptureMotion()
+            if (newControls.Length = oldControls.Length) {
+                ; Put the children back at their old relative positions for the
+                ; first animation frame, just like the standalone window path.
+                for old in oldControls
+                    try old.Ctrl.Move(old.X, old.Y, old.W, old.H)
+                motion := {Old: oldControls, New: newControls, Intro: false}
+            }
+        }
+        try this._embeddedHost.OnAiChatLayout(this._winH, motion)
+    }
+
+    _EmbeddedApplyMotion(motion, p) {
+        if not IsObject(motion)
+            return
+        oldControls := motion.Old
+        newControls := motion.New
+        if not IsObject(oldControls) or not IsObject(newControls)
+            return
+        loop Min(oldControls.Length, newControls.Length) {
+            old := oldControls[A_Index]
+            target := newControls[A_Index]
+            try old.Ctrl.Move(
+                Round(old.X + (target.X - old.X) * p),
+                Round(old.Y + (target.Y - old.Y) * p),
+                Round(old.W + (target.W - old.W) * p),
+                Round(old.H + (target.H - old.H) * p))
+        }
     }
 
     _PrepareView(view) {
@@ -195,7 +290,7 @@ class AiChatPopup {
         this._view := view
     }
 
-    _Create() {
+    _Create(hostGui := "") {
         if not AiChatPopup._loaded {
             DllCall("kernel32\LoadLibraryW", "WStr", "Msftedit.dll", "Ptr")
             AiChatPopup._loaded := true
@@ -203,26 +298,72 @@ class AiChatPopup {
         this._dpi := A_ScreenDPI
         this._scale := A_ScreenDPI / 96
         scale := this._scale
-        UiPlacement.Cursor(&cursorX, &cursorY)
-        mon := UiPlacement.MonitorAt(cursorX, cursorY)
+        this._embedded := IsObject(hostGui)
+        this._flatComposer := not this._embedded
+        this._composerChip := ""
+        this._layoutPad := Round(AiChatPopup.Pad * scale)
+        this._layoutComposerH := Round(AiChatPopup.ComposerHeight * scale)
+        this._composerVisibleLines := AiChatPopup.ComposerVisibleLines
+        this._embeddedInputTop := 0
+        this._composerY := 0
+        this._sharedEdit := false
+        this._embeddedEditX := 0
+        this._embeddedEditW := 0
+        this._embeddedEditH := 0
+        this._embeddedEditDY := 0
+        if (this._embedded and IsObject(this._embeddedLayout)) {
+            layout := this._embeddedLayout
+            if layout.Has("Pad")
+                this._layoutPad := layout["Pad"]
+            if layout.Has("ComposerH")
+                this._layoutComposerH := layout["ComposerH"]
+            if layout.Has("InputTop")
+                this._embeddedInputTop := layout["InputTop"]
+            if layout.Has("ComposerLines")
+                this._composerVisibleLines := layout["ComposerLines"]
+            if layout.Has("Edit") and IsObject(layout["Edit"])
+                this._sharedEdit := true
+            if layout.Has("EditX")
+                this._embeddedEditX := layout["EditX"]
+            if layout.Has("EditW")
+                this._embeddedEditW := layout["EditW"]
+            if layout.Has("EditH")
+                this._embeddedEditH := layout["EditH"]
+            if layout.Has("EditDY")
+                this._embeddedEditDY := layout["EditDY"]
+        }
+        if this._embedded {
+            g := hostGui
+            this._gui := g
+            WinGetPos(&hostX, &hostY, &hostW, &hostH, "ahk_id " . g.Hwnd)
+            mon := UiPlacement.MonitorAt(hostX + hostW // 2, hostY + hostH // 2)
+        } else {
+            UiPlacement.Cursor(&cursorX, &cursorY)
+            mon := UiPlacement.MonitorAt(cursorX, cursorY)
+        }
         MonitorGetWorkArea(mon, &workLeft, &workTop, &workRight, &workBottom)
         this._workLeft := workLeft
         this._workTop := workTop
         this._workRight := workRight
         this._workBottom := workBottom
         margin := Round(8 * scale)
-        this._winW := Min(Round(AiChatPopup.PanelWidth * scale),
-            Max(Round(360 * scale), workRight - workLeft - margin * 2))
+        if this._embedded
+            this._winW := hostW
+        else
+            this._winW := Min(Round(AiChatPopup.PanelWidth * scale),
+                Max(Round(360 * scale), workRight - workLeft - margin * 2))
         this._scrollW := DllCall("user32\GetSystemMetrics", "Int", 2, "Int")
         if (this._scrollW <= 0)
             this._scrollW := Round(17 * scale)
 
-        g := Gui(, "Capslock2 AI")
-        g.Opt("+AlwaysOnTop +ToolWindow -SysMenu -Caption -DPIScale")
-        g.BackColor := "c" . UiTheme.Bg
-        g.MarginX := 0
-        g.MarginY := 0
-        this._gui := g
+        if not this._embedded {
+            g := Gui(, "Capslock2 AI")
+            g.Opt("+AlwaysOnTop +ToolWindow -SysMenu -Caption -DPIScale")
+            g.BackColor := "c" . UiTheme.Bg
+            g.MarginX := 0
+            g.MarginY := 0
+            this._gui := g
+        }
 
         chipSize := Round(AiChatPopup.ChipSize * scale)
         g.SetFont("s8 bold cFFFFFF", UiTheme.Font)
@@ -267,18 +408,31 @@ class AiChatPopup {
         metrics := this._ComposerGeometry(0)
         g.SetFont("s10 c" . UiTheme.TextPrimary, UiTheme.Font)
         this._composerBorder := g.Add("Text", Format("x{} y0 w{} h{} Background{}",
-            metrics["BorderX"], metrics["BorderW"], metrics["BorderH"], UiTheme.Divider), "")
+            metrics["BorderX"], metrics["BorderW"], metrics["BorderH"],
+            (this._embedded or this._flatComposer) ? UiTheme.Accent : UiTheme.Divider), "")
         this._RoundCtrl(this._composerBorder, metrics["BorderW"], metrics["BorderH"], metrics["Radius"])
         this._composerPanel := g.Add("Text", Format("x{} y0 w{} h{} Background{}",
             metrics["PanelX"], metrics["PanelW"], metrics["PanelH"], UiTheme.ControlBg), "")
         this._RoundCtrl(this._composerPanel, metrics["PanelW"], metrics["PanelH"],
             Max(1, metrics["Radius"] - metrics["Edge"]))
-        this._edit := g.Add("Edit", Format("x{} y0 w{} h{} +Multi +VScroll +Wrap +0x1000 -E0x200 +Backgroundc{}",
-            metrics["EditX"], metrics["EditW"], metrics["EditH"], UiTheme.ControlBg), "")
-        UiDark._Theme(this._edit.Hwnd, "DarkMode_Explorer")
-        this._edit.OnEvent("Change", this._OnComposerChange.Bind(this))
-        this._edit.OnEvent("Focus", this._OnComposerFocus.Bind(this))
-        this._edit.OnEvent("LoseFocus", this._OnComposerLoseFocus.Bind(this))
+        if this._flatComposer {
+            g.SetFont("s8 bold c" . UiTheme.BadgeText, UiTheme.Font)
+            this._composerChip := g.Add("Text", Format("x{} y0 w{} h{} +0x1 +0x200 +0x80 Background{}",
+                metrics["ChipX"], metrics["ChipW"], metrics["ChipH"], UiTheme.BadgeBg), "Caps")
+            this._RoundCtrl(this._composerChip, metrics["ChipW"], metrics["ChipH"], Round(5 * scale))
+            this._composerChip.OnEvent("Click", this._FocusComposer.Bind(this))
+            g.SetFont("s10 c" . UiTheme.TextPrimary, UiTheme.Font)
+        }
+        if this._sharedEdit {
+            this._edit := this._embeddedLayout["Edit"]
+        } else {
+            this._edit := g.Add("Edit", Format("x{} y0 w{} h{} +Multi +VScroll +Wrap +0x1000 -E0x200 +Backgroundc{}",
+                metrics["EditX"], metrics["EditW"], metrics["EditH"], UiTheme.ControlBg), "")
+            UiDark._Theme(this._edit.Hwnd, "DarkMode_Explorer")
+            this._edit.OnEvent("Change", this._OnComposerChange.Bind(this))
+            this._edit.OnEvent("Focus", this._OnComposerFocus.Bind(this))
+            this._edit.OnEvent("LoseFocus", this._OnComposerLoseFocus.Bind(this))
+        }
         this._composerBorder.OnEvent("Click", this._FocusComposer.Bind(this))
         this._composerPanel.OnEvent("Click", this._FocusComposer.Bind(this))
 
@@ -304,6 +458,13 @@ class AiChatPopup {
         footH := Round(AiChatPopup.FooterH * scale)
         this._footHint := g.Add("Text", Format("x0 y0 w10 h{} +0x200 +0x80 Background{}", footH, UiTheme.Bg), "")
         this._footNote := g.Add("Text", Format("x0 y0 w10 h{} +0x200 +0x2 +0x80 Background{}", footH, UiTheme.Bg), Strings.T("会话仅保留在内存"))
+        if this._sharedEdit {
+            ; The launcher's own search field already supplies the border,
+            ; interior and Caps badge, and its input stays the same control.
+            this._composerBorder.Visible := false
+            this._composerPanel.Visible := false
+            this._sendBtn.Visible := false
+        }
         if not this._msgOn {
             OnMessage(0x0100, this._keyHandler, 1)
             this._msgOn := true
@@ -362,6 +523,7 @@ class AiChatPopup {
             this._anchorX := oldX + this._winW // 2
             this._above := false
             this._anchorY := oldY
+            this._RefreshWorkAreaFor(oldX, oldY, this._winW, oldH)
         }
         newX := this._anchorX - this._winW // 2
         newX := Max(this._workLeft + margin, Min(newX, this._workRight - this._winW - margin))
@@ -449,7 +611,7 @@ class AiChatPopup {
     }
 
     _MotionControls() {
-        return [this._rich, this._composerBorder, this._composerPanel, this._edit,
+        return [this._rich, this._composerBorder, this._composerPanel, this._composerChip, this._edit,
             this._placeholder, this._sendBtn, this._composerLimit, this._footerDivider,
             this._footHint, this._footNote]
     }
@@ -469,11 +631,21 @@ class AiChatPopup {
         if not IsObject(this._gui) or not this._shown
             return
         WinGetPos(&x, &y, , , "ahk_id " . this._gui.Hwnd)
+        this._RefreshWorkAreaFor(x, y, this._winW, this._winH)
         this._anchorX := x + this._winW // 2
         this._anchorY := y
         this._above := false
         this._placedX := x
         this._placedY := y
+    }
+
+    _RefreshWorkAreaFor(x, y, w, h) {
+        mon := UiPlacement.MonitorAt(x + w // 2, y + h // 2)
+        MonitorGetWorkArea(mon, &left, &top, &right, &bottom)
+        this._workLeft := left
+        this._workTop := top
+        this._workRight := right
+        this._workBottom := bottom
     }
 
     _ApplyRegion() {
@@ -489,7 +661,7 @@ class AiChatPopup {
 
     _ApplyLayout(forceTop) {
         scale := this._scale
-        pad := Round(AiChatPopup.Pad * scale)
+        pad := this._layoutPad
         contentW := this._winW - pad * 2
         textW := Max(Round(80 * scale), contentW - this._scrollW)
         row1Y := Round(AiChatPopup.TopPad * scale)
@@ -499,7 +671,7 @@ class AiChatPopup {
         divisorY := row2Y + row2H + Round(AiChatPopup.HeaderGap * scale)
         richY := divisorY + 1 + Round(AiChatPopup.RichTopGap * scale)
         composerGap := Round(AiChatPopup.ComposerGap * scale)
-        composerH := Round(AiChatPopup.ComposerHeight * scale)
+        composerH := this._layoutComposerH
         footerGap := Round(AiChatPopup.FooterGap * scale)
         footerH := Round(AiChatPopup.FooterH * scale)
         bottomPad := Round(AiChatPopup.BottomPad * scale)
@@ -511,6 +683,13 @@ class AiChatPopup {
         if (maxRichH > avail)
             maxRichH := avail
         maxRichH := Max(maxRichH, Round(30 * scale))
+        if (this._embedded and this._embeddedInputTop != 0) {
+            ; The host keeps the composer's search-box rectangle fixed on
+            ; screen. Limit the transcript so the top edge stays inside the
+            ; work area instead of pushing the input bar downward.
+            maxAbove := this._embeddedInputTop - (this._workTop + margin) - richY - composerGap
+            maxRichH := Min(maxRichH, Max(Round(20 * scale), maxAbove))
+        }
 
         ; Try the full content width first; only a transcript that needs to
         ; scroll reserves the scrollbar gutter. The control always stays at the
@@ -527,6 +706,7 @@ class AiChatPopup {
         richH := Max(richH, Round(20 * scale))
         richW := contentW
         composerY := richY + richH + composerGap
+        this._composerY := composerY
         footerDivY := composerY + composerH + footerGap
         footerRowY := footerDivY + 1
         this._winH := footerRowY + footerH + bottomPad
@@ -611,7 +791,7 @@ class AiChatPopup {
 
     _LayoutHeader(row1Y, row1H) {
         scale := this._scale
-        pad := Round(AiChatPopup.Pad * scale)
+        pad := this._layoutPad
         chipSize := Round(AiChatPopup.ChipSize * scale)
         chipY := row1Y + (row1H - chipSize) // 2
         this._MoveCtrl(this._chip, pad, chipY, chipSize, chipSize)
@@ -644,7 +824,7 @@ class AiChatPopup {
 
     _LayoutActions(row2Y, row2H) {
         scale := this._scale
-        pad := Round(AiChatPopup.Pad * scale)
+        pad := this._layoutPad
         gap := Round(AiChatPopup.ButtonGap * scale)
         if this._retryBtn.Visible {
             w := Round(AiChatPopup.RetryW * scale)
@@ -665,10 +845,10 @@ class AiChatPopup {
 
     _ComposerGeometry(y) {
         scale := this._scale
-        pad := Round(AiChatPopup.Pad * scale)
+        pad := this._layoutPad
         contentW := this._winW - pad * 2
         edge := Max(1, Round(1 * scale))
-        composerH := Round(AiChatPopup.ComposerHeight * scale)
+        composerH := this._layoutComposerH
         borderX := pad
         borderW := contentW
         panelX := borderX + edge
@@ -686,13 +866,38 @@ class AiChatPopup {
         editY := panelY + editInsetY
         editW := Max(Round(40 * scale), sendX - sendGap - editX)
         editH := Max(Round(20 * scale), panelH - editInsetY * 2)
+        if (this._sharedEdit and this._embeddedEditW > 0) {
+            editX := this._embeddedEditX
+            editY := y + this._embeddedEditDY
+            editW := this._embeddedEditW
+            editH := this._embeddedEditH
+            sendX := editX + editW + Round(4 * scale)
+            sendW := Min(sendW, Max(Round(40 * scale),
+                borderX + borderW - Round(2 * scale) - sendX))
+            sendGap := Round(4 * scale)
+        }
+        chipW := Round(34 * scale)
+        chipH := Round(22 * scale)
+        chipX := borderX + Round(8 * scale)
+        chipY := y + (composerH - chipH) // 2
+        if this._flatComposer {
+            editX := chipX + chipW + Round(8 * scale)
+            editW := Max(Round(80 * scale), borderX + borderW - Round(8 * scale) - editX)
+            editH := Round(26 * scale)
+            editY := y + (composerH - editH) // 2
+        }
+        placeholderH := Round(24 * scale)
+        placeholderY := editY + Round(3 * scale)
+        if (this._sharedEdit and this._embeddedEditW > 0) or this._flatComposer
+            placeholderY := editY + Max(0, (editH - placeholderH) // 2)
         return Map(
             "BorderX", borderX, "BorderY", y, "BorderW", borderW, "BorderH", composerH,
             "PanelX", panelX, "PanelY", panelY, "PanelW", panelW, "PanelH", panelH,
             "EditX", editX, "EditY", editY, "EditW", editW, "EditH", editH,
-            "PlaceholderX", editX + Round(4 * scale), "PlaceholderY", editY + Round(3 * scale),
-            "PlaceholderW", Max(1, editW - Round(8 * scale)), "PlaceholderH", Round(24 * scale),
+            "PlaceholderX", editX + Round(4 * scale), "PlaceholderY", placeholderY,
+            "PlaceholderW", Max(1, editW - Round(8 * scale)), "PlaceholderH", placeholderH,
             "SendX", sendX, "SendY", y + (composerH - sendH) // 2, "SendW", sendW, "SendH", sendH,
+            "ChipX", chipX, "ChipY", chipY, "ChipW", chipW, "ChipH", chipH,
             "LimitX", editX + Round(4 * scale), "LimitY", editY,
             "LimitW", Max(1, editW - Round(8 * scale)), "LimitH", editH,
             "Radius", Round(AiChatPopup.ComposerRadius * scale), "Edge", edge
@@ -703,14 +908,16 @@ class AiChatPopup {
         metrics := this._ComposerGeometry(y)
         this._MoveCtrl(this._composerBorder, metrics["BorderX"], metrics["BorderY"], metrics["BorderW"], metrics["BorderH"])
         this._MoveCtrl(this._composerPanel, metrics["PanelX"], metrics["PanelY"], metrics["PanelW"], metrics["PanelH"])
+        this._MoveCtrl(this._composerChip, metrics["ChipX"], metrics["ChipY"], metrics["ChipW"], metrics["ChipH"])
         this._MoveCtrl(this._edit, metrics["EditX"], metrics["EditY"], metrics["EditW"], metrics["EditH"])
         this._MoveCtrl(this._placeholder, metrics["PlaceholderX"], metrics["PlaceholderY"], metrics["PlaceholderW"], metrics["PlaceholderH"])
         this._MoveCtrl(this._sendBtn, metrics["SendX"], metrics["SendY"], metrics["SendW"], metrics["SendH"])
         this._MoveCtrl(this._composerLimit, metrics["LimitX"], metrics["LimitY"], metrics["LimitW"], metrics["LimitH"])
+        this._ApplyComposerTextRect()
     }
 
     _LayoutFooter(rowY, rowH) {
-        pad := Round(AiChatPopup.Pad * this._scale)
+        pad := this._layoutPad
         noteW := Min(this._winW - pad * 2,
             UiText.Width(this._footNote.Value, UiText.FontOf(this._footNote)) + Round(2 * this._scale))
         noteX := this._winW - pad - noteW
@@ -721,7 +928,7 @@ class AiChatPopup {
 
     _UpdateFooterText() {
         view := this._view
-        if not IsObject(view)
+        if not IsObject(view) or not IsObject(this._footHint)
             return
         status := view["Status"]
         focusHint := ""
@@ -800,7 +1007,8 @@ class AiChatPopup {
         if not IsObject(this._view)
             return
         if (this._view["Status"] = "busy" and IsObject(this._onCancel)) {
-            this._PinPosition()
+            if not this._embedded
+                this._PinPosition()
             handler := this._onCancel
             try handler.Call()
             return
@@ -810,6 +1018,8 @@ class AiChatPopup {
 
     _OnKeyDown(wParam, lParam, msg, hwnd) {
         if not IsObject(this._edit) or hwnd != this._edit.Hwnd
+            return
+        if UiText.IsComposing(hwnd)
             return
         if (wParam = 0x1B) {
             this._tasks.Once(this._OnEsc.Bind(this))
@@ -848,7 +1058,7 @@ class AiChatPopup {
     }
 
     _OnComposerFocus(*) {
-        if not this._resizing
+        if (not this._resizing and not this._embedded)
             this._PinPosition()
         this._editFocused := true
         if IsObject(this._onInputRequest)
@@ -867,6 +1077,24 @@ class AiChatPopup {
 
     FocusComposer() {
         this._FocusComposer()
+    }
+
+    SyncEmbeddedComposerFocus() {
+        if (not this._embedded or not IsObject(this._edit))
+            return
+        focused := DllCall("user32\GetFocus", "Ptr") = this._edit.Hwnd
+        if (focused and not this._editFocused)
+            this._OnComposerFocus()
+        else if (not focused and this._editFocused)
+            this._OnComposerLoseFocus()
+    }
+
+    PrefillComposer(text) {
+        if not IsObject(this._edit)
+            return
+        this._edit.Value := "" . text
+        this._UpdateComposer()
+        try PostMessage(0xB1, -1, -1, , "ahk_id " . this._edit.Hwnd)
     }
 
     _FocusComposer(*) {
@@ -923,7 +1151,7 @@ class AiChatPopup {
         limit := (status = "ready") and (not view["CanFollowUp"]) and (view["Round"] >= view["MaxTurns"])
         this._composerLimit.Visible := limit
         this._edit.Visible := not limit
-        this._sendBtn.Visible := not limit
+        this._sendBtn.Visible := not limit and not this._sharedEdit and not this._flatComposer
         if limit {
             this._placeholder.Visible := false
             this._editFocused := false
@@ -978,9 +1206,16 @@ class AiChatPopup {
             ; GetScrollInfo reports nothing while the scrollbar is hidden.
             ; EM_GETLINECOUNT includes wrapped display lines and works either way.
             lineCount := DllCall("user32\SendMessageW", "Ptr", this._edit.Hwnd, "UInt", 0x00BA, "Ptr", 0, "Ptr", 0, "Ptr")
-            overflow := (lineCount > AiChatPopup.ComposerVisibleLines)
+            overflow := (lineCount > this._composerVisibleLines)
         }
         DllCall("user32\ShowScrollBar", "Ptr", this._edit.Hwnd, "Int", 1, "Int", overflow ? 1 : 0)
+        this._ApplyComposerTextRect()
+    }
+
+    _ApplyComposerTextRect() {
+        if (not IsObject(this._edit) or this._composerVisibleLines > 1)
+            return
+        UiText.CenterEditText(this._edit)
     }
 
     static RedrawControl(hwnd) {
@@ -998,6 +1233,15 @@ class AiChatPopup {
     _ToggleSource(*) {
         if not this._sourceCollapsible
             return
+        if this._embedded {
+            oldControls := this._CaptureMotion()
+            this._sourceCollapsed := not this._sourceCollapsed
+            this._ApplyLayout(true)
+            this._NotifyEmbeddedLayout(oldControls)
+            this._ApplyScrollBarState()
+            this._ApplyScroll()
+            return
+        }
         this._PinPosition()
         this._motionFrom := this._CaptureMotion()
         this._sourceCollapsed := not this._sourceCollapsed
@@ -1147,6 +1391,8 @@ class AiChatPopup {
             "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "WStr", "Microsoft YaHei", "Ptr")
         oldFont := DllCall("gdi32\SelectObject", "Ptr", this._measureHdc, "Ptr", this._measureFont, "Ptr")
         this._measureCache := Map()
+        this._measureFonts := Map()
+        measureMarkdown := this._MeasureToken.Bind(this)
 
         targetIdx := -1
         status := view["Status"]
@@ -1170,9 +1416,10 @@ class AiChatPopup {
             }
         }
 
-        rtf := "{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Microsoft YaHei;}}"
+        rtf := "{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Microsoft YaHei;}{\f1\fmodern\fcharset0 Consolas;}}"
         rtf .= "{\colortbl;\red238\green240\blue243;\red198\green198\blue198;\red166\green166\blue166;"
-        rtf .= "\red143\green193\blue240;\red158\green197\blue236;\red229\green115\blue115;}"
+        rtf .= "\red143\green193\blue240;\red158\green197\blue236;\red229\green115\blue115;\red31\green31\blue31;"
+        rtf .= "\red49\green58\blue69;\red62\green62\blue62;}"
         rtf .= "\viewkind4\uc1\f0\fs20\cf1 "
 
         totalTw := 0
@@ -1195,11 +1442,17 @@ class AiChatPopup {
                 totalTw += 300 + lines.Length * 315 + 180
             } else if (kind = "ai") {
                 pending := block.Has("Pending") and block["Pending"]
-                bodyText := pending ? Strings.T("正在生成...") : block["Text"]
-                lines := pending ? [bodyText] : this._WrapText(bodyText, Max(1, textWidthPx - Round(4 * scale)))
                 rtf .= this._LabelAi(roundLabel)
-                rtf .= this._BodyPara("ql", pending ? "3" : "1", lines, pending)
-                totalTw += 300 + lines.Length * 315 + 180
+                if pending {
+                    lines := [Strings.T("正在生成...")]
+                    rtf .= this._BodyPara("ql", "3", lines, true)
+                    totalTw += 300 + lines.Length * 315 + 180
+                } else {
+                    markdown := MarkdownRtf.Render(block["Text"],
+                        Max(1, textWidthPx - Round(4 * scale)), measureMarkdown, dpi)
+                    rtf .= markdown["Rtf"]
+                    totalTw += 300 + markdown["Height"]
+                }
             } else if (kind = "followup") {
                 lines := this._WrapText(block["Text"], Max(1, followW - Round(4 * scale)))
                 rtf .= this._LabelFollow(roundLabel)
@@ -1226,9 +1479,12 @@ class AiChatPopup {
 
         DllCall("gdi32\SelectObject", "Ptr", this._measureHdc, "Ptr", oldFont, "Ptr")
         DllCall("gdi32\DeleteObject", "Ptr", this._measureFont)
+        for style, font in this._measureFonts
+            DllCall("gdi32\DeleteObject", "Ptr", font)
         DllCall("gdi32\DeleteDC", "Ptr", this._measureHdc)
         this._measureHdc := 0
         this._measureFont := 0
+        this._measureFonts := ""
         this._measureCache := ""
 
         heightPx := Round(totalTw * dpi / 1440) + Round(2 * scale)
@@ -1375,15 +1631,61 @@ class AiChatPopup {
         return lines
     }
 
-    _MeasureToken(token) {
-        if this._measureCache.Has(token)
-            return this._measureCache[token]
+    _MeasureToken(token, style := "body") {
+        key := style . "`n" . token
+        if this._measureCache.Has(key)
+            return this._measureCache[key]
+        selected := 0
+        font := this._GetMeasureFont(style)
+        if (font)
+            selected := DllCall("gdi32\SelectObject", "Ptr", this._measureHdc, "Ptr", font, "Ptr")
         size := Buffer(8, 0)
         DllCall("gdi32\GetTextExtentPoint32W", "Ptr", this._measureHdc, "Ptr", StrPtr(token),
             "Int", StrLen(token), "Ptr", size.Ptr)
+        if (selected)
+            DllCall("gdi32\SelectObject", "Ptr", this._measureHdc, "Ptr", selected, "Ptr")
         width := NumGet(size, 0, "Int")
-        this._measureCache[token] := width
+        this._measureCache[key] := width
         return width
+    }
+
+    _GetMeasureFont(style) {
+        if (style = "body")
+            return 0
+        if this._measureFonts.Has(style)
+            return this._measureFonts[style]
+        dpi := this._dpi
+        point := 10
+        weight := 400
+        italic := 0
+        face := "Microsoft YaHei"
+        if (style = "bold") {
+            weight := 700
+        } else if (style = "italic") {
+            italic := 1
+        } else if (style = "bolditalic") {
+            weight := 700
+            italic := 1
+        } else if (style = "code") {
+            point := 9
+            face := "Consolas"
+        } else if (style = "h1") {
+            point := 15
+            weight := 700
+        } else if (style = "h2") {
+            point := 13
+            weight := 700
+        } else if (style = "h3") {
+            point := 11
+            weight := 700
+        } else {
+            return 0
+        }
+        font := DllCall("gdi32\CreateFontW", "Int", -Round(point * dpi / 72), "Int", 0,
+            "Int", 0, "Int", 0, "Int", weight, "Int", italic, "Int", 0, "Int", 0,
+            "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "WStr", face, "Ptr")
+        this._measureFonts[style] := font
+        return font
     }
 
     static IsBreakChar(ch) {
@@ -1430,6 +1732,14 @@ class AiChatPopup {
         return out
     }
 
+    _EmbeddedControls() {
+        return [this._chip, this._title, this._badge, this._toggle, this._closeBtn,
+            this._retryBtn, this._regenBtn, this._copyLatestBtn, this._copyAllBtn,
+            this._headerDivider, this._footerDivider, this._rich, this._composerBorder,
+            this._composerPanel, this._composerChip, this._edit, this._placeholder, this._composerLimit,
+            this._sendBtn, this._footHint, this._footNote]
+    }
+
     _Dismiss(userInitiated) {
         if not IsObject(this._gui) and not this._shown
             return
@@ -1448,7 +1758,17 @@ class AiChatPopup {
         if (userInitiated and IsObject(this._onDismiss))
             handler := this._onDismiss
         wasActive := false
-        if IsObject(this._gui) {
+        embeddedHost := ""
+        if this._embedded {
+            embeddedHost := this._embeddedHost
+            for ctrl in this._EmbeddedControls()
+                if IsObject(ctrl)
+                    try {
+                        if (not this._sharedEdit or ctrl.Hwnd != this._edit.Hwnd)
+                            ctrl.Destroy()
+                    }
+            try UiDragRemove(this._gui.Hwnd)
+        } else if IsObject(this._gui) {
             wasActive := (WinActive("ahk_id " . this._gui.Hwnd) = this._gui.Hwnd)
             UiDragRemove(this._gui.Hwnd)
             try this._gui.Destroy()
@@ -1466,6 +1786,7 @@ class AiChatPopup {
         this._copyAllBtn := ""
         this._composerBorder := ""
         this._composerPanel := ""
+        this._composerChip := ""
         this._edit := ""
         this._placeholder := ""
         this._sendBtn := ""
@@ -1479,6 +1800,17 @@ class AiChatPopup {
         this._placedY := ""
         this._editFocused := false
         this._sendEnabled := false
+        this._flatComposer := false
+        if this._embedded {
+            this._embedded := false
+            this._embeddedHost := ""
+            this._restoreHwnd := 0
+            if IsObject(embeddedHost)
+                try embeddedHost.OnAiChatDismissed()
+            if IsObject(handler)
+                try handler.Call()
+            return
+        }
         restoreTo := this._restoreHwnd
         this._restoreHwnd := 0
         if (wasActive and restoreTo and WinExist("ahk_id " . restoreTo))

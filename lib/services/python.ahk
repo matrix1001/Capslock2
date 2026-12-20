@@ -19,6 +19,7 @@ class PythonService {
         tmpBat := Format("{}\capslock2_py_{}.bat", A_Temp, rnd)
         tmpCode := Format("{}\capslock2_py_{}.code", A_Temp, rnd)
 
+        cleanup := true
         try {
             FileAppend(code, tmpPy, "UTF-8")
             ; cmd.exe reads .bat with the console code page; switch to UTF-8
@@ -27,8 +28,14 @@ class PythonService {
             ; "ran successfully", which RunBounded alone cannot see.
             FileAppend(Format('@chcp 65001 >nul`n@set "PYTHONIOENCODING=utf-8"`n@call "{}" "{}" > "{}" 2>&1`n@echo %ERRORLEVEL% > "{}"', python, tmpPy, tmpOut, tmpCode), tmpBat, "UTF-8-RAW")
             outcome := this._process.RunBounded('"' . tmpBat . '"', timeout, "Hide")
-            if not outcome.Ok
+            if not outcome.Ok {
+                ; A timeout with an unconfirmed tree kill may still have a child
+                ; writing to these files. Leave them rather than delete live files.
+                if (outcome.Failure.Code = "timeout" and outcome.Failure.HasProp("Terminated")
+                    and not outcome.Failure.Terminated)
+                    cleanup := false
                 return outcome
+            }
             output := ""
             if FileExist(tmpOut) {
                 ; Read only what we will return: a runaway print loop must not
@@ -52,10 +59,12 @@ class PythonService {
         } catch as e {
             return Result.FailWith("failed", e.Message, "python")
         } finally {
-            try FileDelete(tmpPy)
-            try FileDelete(tmpOut)
-            try FileDelete(tmpBat)
-            try FileDelete(tmpCode)
+            if cleanup {
+                try FileDelete(tmpPy)
+                try FileDelete(tmpOut)
+                try FileDelete(tmpBat)
+                try FileDelete(tmpCode)
+            }
         }
     }
 }

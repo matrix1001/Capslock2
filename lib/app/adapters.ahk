@@ -37,6 +37,56 @@ class BuiltinAdapters {
         this._app.window.ActivateOrLaunch(path)
     }
 
+    Palette(args) {
+        this._app.ShowLauncher()
+    }
+
+    PalettePin(args) {
+        raw := Trim("" . args[1])
+        if not RegExMatch(raw, "^\d+$") {
+            this._app.reporter.Warn(Format(Strings.T("PalettePin 的序号必须是正整数：{}"), args[1]), "launcher")
+            return
+        }
+        activated := false
+        try {
+            if IsObject(this._app.launcher)
+                activated := this._app.launcher.ActivatePinnedSlot(raw)
+        } catch as e {
+            this._app.reporter.Warn(Format(Strings.T("PalettePin 执行失败：{}"), e.Message), "launcher")
+            return
+        }
+        if not activated
+            this._app.reporter.Warn(Format(Strings.T("固定项 {} 不存在或当前不可用"), raw), "launcher")
+    }
+
+    Snippet(args) {
+        id := args[1]
+        entry := LauncherActions.FindSnippet(this._app.config, id)
+        if not IsObject(entry) {
+            this._app.reporter.Warn(Format(Strings.T("找不到片段：{}"), id), "launcher")
+            return
+        }
+        if not entry["Enabled"] {
+            this._app.reporter.Warn(Format(Strings.T("片段已禁用：{}"), id), "launcher")
+            return
+        }
+        LauncherActions.PasteSnippet(entry, this._app.reporter)
+    }
+
+    LauncherCommand(args) {
+        id := args[1]
+        entry := LauncherActions.FindCustomCommand(this._app.config, id)
+        if not IsObject(entry) {
+            this._app.reporter.Warn(Format(Strings.T("找不到自定义命令：{}"), id), "launcher")
+            return
+        }
+        if not entry["Enabled"] {
+            this._app.reporter.Warn(Format(Strings.T("自定义命令已禁用：{}"), id), "launcher")
+            return
+        }
+        LauncherActions.RunCustomEntry(entry, this._app.reporter)
+    }
+
     QWindow(args) {
         outcome := this._app.window.QWindowToggle(args[1])
         switch outcome {
@@ -169,11 +219,17 @@ class BuiltinAdapters {
     AiAssistant(args) {
         if not this._RequireAi()
             return
+        promptText := ""
+        sendNow := false
+        if IsObject(args) and args.Length > 0
+            promptText := Trim("" . args[1])
+        if IsObject(args) and args.Length > 1 and StrLower("" . args[2]) = "send"
+            sendNow := true
         this._EndAiConversation()
         this._CloseAiPopup()
         this._CancelTranslate()
         this._app.popup.Dismiss()
-        this._BeginAiAssistant()
+        this._BeginAiAssistant(promptText, sendNow)
     }
 
     AiMenu(args) {
@@ -200,6 +256,12 @@ class BuiltinAdapters {
             return
         }
         this._RunAiAction(action["Id"])
+    }
+
+    AiCustomPrompt(args) {
+        if not this._RequireAi()
+            return
+        this._RunCustomAiPrompt()
     }
 
     _RequireAi() {
@@ -409,7 +471,8 @@ class BuiltinAdapters {
         this._SendAiRequest()
     }
 
-    _BeginAiAssistant() {
+    _BeginAiAssistant(promptText := "", sendImmediately := false) {
+        promptText := Trim("" . promptText)
         this._aiConversationId += 1
         this._aiAssistant := true
         this._aiSource := ""
@@ -427,9 +490,19 @@ class BuiltinAdapters {
         this._aiRequestMessages := []
         this._aiCacheable := false
         this._app.input.ReleaseForInput()
-        this._ShowAiView("ready")
-        if IsObject(this._app.aiPopup)
+        if (promptText != "" and sendImmediately) {
+            request := this._aiMessages.Clone()
+            request.Push(this._AiMessage("user", promptText))
+            this._aiRequestMessages := request
+            this._SendAiRequest()
+        } else {
+            this._ShowAiView("ready")
+        }
+        if IsObject(this._app.aiPopup) {
+            if (promptText != "" and not sendImmediately)
+                try this._app.aiPopup.PrefillComposer(promptText)
             try this._app.aiPopup.FocusComposer()
+        }
     }
 
     ; Sends the request described by _aiRequestMessages. The confirmed history in
@@ -837,6 +910,13 @@ class BuiltinAdapters {
 RegisterBuiltinAdapters(registry, app) {
     adapters := BuiltinAdapters(app)
     registry.Register("Window", adapters.Window.Bind(adapters), 1, 1, Strings.T("激活或启动 [Switch] 条目"), "Window")
+    registry.Register("Palette", adapters.Palette.Bind(adapters), 0, 0, Strings.T("打开 Caps 启动器"), "System")
+    registry.Register("PalettePin", adapters.PalettePin.Bind(adapters), 1, 1,
+        Strings.T("执行第 N 个当前固定项"), "Launcher")
+    registry.Register("Snippet", adapters.Snippet.Bind(adapters), 1, 1,
+        Strings.T("直接粘贴文本片段（[Snippet.<ID>]）"), "Launcher")
+    registry.Register("LauncherCommand", adapters.LauncherCommand.Bind(adapters), 1, 1,
+        Strings.T("直接运行自定义命令（[LauncherCommand.<ID>]）"), "Launcher")
     registry.Register("QWindow", adapters.QWindow.Bind(adapters), 1, 1, Strings.T("切换到快速窗口 N"), "Window")
     registry.Register("QWindowBind", adapters.QWindowBind.Bind(adapters), 1, 1, Strings.T("把当前窗口绑定到 N"), "Window")
     registry.Register("WindowKill", adapters.WindowKill.Bind(adapters), 0, 0, Strings.T("关闭当前窗口"), "Window")
@@ -845,8 +925,9 @@ RegisterBuiltinAdapters(registry, app) {
 
     registry.Register("TranslateSelected", adapters.TranslateSelected.Bind(adapters), 0, 0, Strings.T("翻译选中的文本"), "Translation")
     registry.Register("AiMenu", adapters.AiMenu.Bind(adapters), 0, 0, Strings.T("打开 AI 动作菜单"), "AI")
-    registry.Register("AiAssistant", adapters.AiAssistant.Bind(adapters), 0, 0, Strings.T("打开 AI 小助手"), "AI")
+    registry.Register("AiAssistant", adapters.AiAssistant.Bind(adapters), 0, 2, Strings.T("打开 AI 小助手"), "AI")
     registry.Register("AiAction", adapters.AiAction.Bind(adapters), 1, 1, Strings.T("直接执行一个 AI 动作"), "AI")
+    registry.Register("AiCustomPrompt", adapters.AiCustomPrompt.Bind(adapters), 0, 0, Strings.T("输入自定义提示词并执行 AI"), "AI")
 
     registry.Register("ToggleCapsLock", adapters.ToggleCapsLock.Bind(adapters), 0, 0, Strings.T("切换 CapsLock 状态"), "System")
     registry.Register("ToggleProxy", adapters.ToggleProxy.Bind(adapters), 0, 0, Strings.T("开关系统代理"), "System")

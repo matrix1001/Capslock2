@@ -14,6 +14,9 @@ docs/*
 # Scratch space: probes, one-off results, drafts. Never committed.
 temp/
 
+# Temporary compiler wrapper created and removed by tools/build-release.ps1
+.capslock2-compile-*.ahk
+
 # Test result files (the harness writes these next to each test)
 tests/**/*.result.txt
 

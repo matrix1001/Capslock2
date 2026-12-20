@@ -191,6 +191,21 @@ TestMain() {
         Assert.False(localBuild.Value.Headers.Has("Authorization"), "loopback has no auth header")
         Assert.False(localBuild.Value.PlainHttpWarning, "loopback http does not warn")
     }
+    Assert.True(AiService.IsLoopback("http://127.0.0.1:11434/v1"), "IPv4 loopback")
+    Assert.True(AiService.IsLoopback("http://127.8.9.10/v1"), "127/8 loopback")
+    Assert.True(AiService.IsLoopback("http://[::1]:11434/v1"), "bracketed IPv6 loopback")
+    Assert.True(AiService.IsLoopback("http://localhost:8080/v1"), "localhost is loopback")
+    Assert.False(AiService.IsLoopback("http://127.example.com/v1"), "127-prefixed hostname is not loopback")
+    Assert.False(AiService.IsLoopback("http://127.0.0.1.example.com/v1"), "lookalike domain is not loopback")
+    Assert.False(AiService.IsLoopback("http://127.0.0.999/v1"), "invalid 127 octet is not loopback")
+    Assert.False(AiService.IsLoopback("http://128.0.0.1/v1"), "non-127 address is not loopback")
+
+    spoofConfig := MakeConfig()
+    spoofConfig.Values["AI.BaseUrl"] := "http://127.example.com/v1"
+    spoofConfig.Values["AI.ApiKey"] := ""
+    spoofService := AiService(spoofConfig, "")
+    Assert.Equal(CodeOf(spoofService.Build(spoofService.NewMessages(spoofService.FindAction("Translate"), "hello"))),
+        "not_configured", "127-prefixed remote hostname still requires an API key")
 
     ; Plain HTTP to a remote host warns exactly once per service instance.
     plainConfig := MakeConfig()
@@ -220,6 +235,17 @@ TestMain() {
     truncated := service.Parse(OkBody("长的回答", "length"))
     Assert.True(truncated.Value.Truncated, "length finish marks truncation")
 
+    longAnswer := "0123456789"
+    while (StrLen(longAnswer) <= AiService.MaxOutputChars)
+        longAnswer .= longAnswer
+    longAnswer := SubStr(longAnswer, 1, AiService.MaxOutputChars + 100)
+    capped := service.Parse(OkBody(longAnswer, "stop"))
+    Assert.True(capped.Ok, "long answer with stop finish parses")
+    if capped.Ok {
+        Assert.True(capped.Value.Truncated, "local output cap marks truncation even when finish_reason is stop")
+        Assert.Equal(StrLen(capped.Value.Text), AiService.MaxOutputChars, "long answer is capped at MaxOutputChars")
+    }
+
     Assert.Equal(CodeOf(service.Parse(OkBody("", "stop"))), "empty", "empty content")
     reasoningOnly := service.Parse(OkBody("", "length", "thinking..."))
     Assert.Equal(CodeOf(reasoningOnly), "empty", "reasoning-only reply")
@@ -238,6 +264,11 @@ TestMain() {
     Assert.Equal(cacheService.Lookup(cacheAction, "hello"), "", "cache starts empty")
     cacheService.Remember(cacheAction, "hello", "译文")
     Assert.Equal(cacheService.Lookup(cacheAction, "hello"), "译文", "cache hit")
+    cacheConfig.Values["AI.BaseUrl"] := "https://api.deepseek.com/v1"
+    Assert.Equal(cacheService.Lookup(cacheAction, "hello"), "", "cache key includes BaseUrl endpoint")
+    cacheConfig.Values["AI.BaseUrl"] := "https://api.deepseek.com/"
+    Assert.Equal(cacheService.Lookup(cacheAction, "hello"), "译文", "equivalent BaseUrl spelling still hits")
+    cacheConfig.Values["AI.BaseUrl"] := "https://api.deepseek.com"
     alternateAction := Map(
         "Id", cacheAction["Id"], "Prompt", cacheAction["Prompt"],
         "Model", "deepseek-reasoner", "MaxTokens", "", "Temperature", ""

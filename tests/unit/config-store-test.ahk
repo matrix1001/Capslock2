@@ -23,7 +23,7 @@ TestMain() {
     Assert.Equal(store.Get("Basic", "Admin"), 0, "default bool")
     Assert.Equal(store.Get("Basic", "ShortPress"), "ToggleCapsLock", "default adapter")
     Assert.True(store.GetKeymapSections().Has("Keymap"), "default keymap present")
-    Assert.Equal(store.GetRaw("Keymap", "b"), "AiAssistant", "default assistant key")
+    Assert.Equal(store.GetRaw("Keymap", "b"), "", "new configs do not reserve a separate Caps+B assistant key")
 
     res := store.Set("Basic", "Admin", 1)
     Assert.True(res.Ok, "set known key")
@@ -124,6 +124,18 @@ TestMain() {
             duplicateWarned := true
     Assert.True(duplicateWarned, "duplicate action id warns")
 
+    ; Unknown [KeymapX] is not a dynamic Keymap section. It is preserved by the
+    ; generic unknown-section loop, so the Keymap writer must not emit it again.
+    keymapEdge := dir . "\keymap-edge.ini"
+    WriteText(keymapEdge, "[Meta]`nVersion=2`n[Keymap]`nh=Send({Left})`n[KeymapX]`nh=Send({Right})`n[Keymap_Custom]`n1=Send(x)`n")
+    edgeStore := ConfigStore({Path: keymapEdge, Explicit: true}, NullReporter())
+    edgeStore.Load()
+    Assert.True(edgeStore.Save().Ok, "keymap edge config saves")
+    edgeText := FileRead(keymapEdge, "UTF-8")
+    Assert.Equal(CountOf(edgeText, "[KeymapX]"), 1, "unknown KeymapX section emitted once")
+    Assert.Equal(CountOf(edgeText, "[Keymap]"), 1, "exact Keymap section emitted once")
+    Assert.Equal(CountOf(edgeText, "[Keymap_Custom]"), 1, "Keymap_ dynamic section emitted once")
+
     ; Cleanup
     try FileDelete(path)
     try FileDelete(path . ".bak")
@@ -131,6 +143,8 @@ TestMain() {
     try FileDelete(newer)
     try FileDelete(aiPath)
     try FileDelete(aiPath . ".bak")
+    try FileDelete(keymapEdge)
+    try FileDelete(keymapEdge . ".bak")
     try DirDelete(dir)
 
     Assert.Done()
@@ -140,4 +154,14 @@ WriteText(path, text) {
     handle := FileOpen(path, "w", "UTF-8-RAW")
     handle.Write(text)
     handle.Close()
+}
+
+CountOf(haystack, needle) {
+    count := 0
+    pos := 1
+    while (found := InStr(haystack, needle, true, pos)) {
+        count += 1
+        pos := found + StrLen(needle)
+    }
+    return count
 }

@@ -151,6 +151,186 @@ AppEnglish() {
         "（已达输出上限，回答可能被截断）", "Output limit reached; the answer may be truncated",
         "AI · 失败", "AI · Error",
         "AI 请求超时", "AI request timed out",
-        "BaseUrl 使用明文 HTTP，API Key 会以明文发送", "BaseUrl uses plain HTTP; the API key is sent in clear text"
+        "BaseUrl 使用明文 HTTP，API Key 会以明文发送", "BaseUrl uses plain HTTP; the API key is sent in clear text",
+
+        ; Caps launcher
+        "打开 Caps 启动器", "Open Caps launcher",
+        "输入自定义提示词并执行 AI", "Enter a custom prompt and run AI",
+        "问 AI：{}", "Ask AI: {}",
+        "AI 小助手 · Enter 直接发送", "AI assistant · Enter sends immediately",
+        "Ctrl+Enter 问 AI", "Ctrl+Enter ask AI",
+        "启动器预加载失败：", "Launcher preload failed: ",
+        "命名窗口", "Named window",
+        "快速窗口", "Quick window",
+        "应用", "Application",
+        "应用程序", "Application",
+        "应用 · {} 个窗口", "Application · {} windows",
+        "命令", "Command",
+        "AI 小助手", "AI assistant",
+        "打开空白对话，直接提问", "Open a blank chat and ask directly",
+        "AI 临时提示词…", "AI temporary prompt…",
+        "打开动作菜单并输入自定义提示词", "Open the action menu and enter a custom prompt",
+        "托管", "Managed",
+        "打开", "Open",
+        "打开网址", "Open URL",
+        "打开路径", "Open path",
+        "Capslock2 设置…", "Capslock2 Settings…",
+        "修改 Capslock2 的配置", "Change Capslock2 settings",
+        "Capslock2 诊断…", "Capslock2 Diagnostics…",
+        "查看运行状态、配置警告和日志", "View runtime status, config warnings and logs",
+        "后台托管面板…", "Managed services panel…",
+        "查看并控制托管应用", "View and control managed applications",
+        "打开配置文件夹", "Open config folder",
+        "打开 Settings.ini 所在目录", "Open the folder containing Settings.ini",
+        "打开脚本文件夹", "Open script folder",
+        "打开 Capslock2 程序目录", "Open the Capslock2 program folder",
+        "查看 Capslock2 错误日志", "View the Capslock2 error log",
+        "切换全屏时禁用", "Toggle disable in fullscreen",
+        "全屏应用中是否禁用 Caps 层", "Whether to disable the Caps layer in fullscreen apps",
+        "切换开机启动", "Toggle run at startup",
+        "是否随 Windows 启动", "Whether Capslock2 starts with Windows",
+        "关于 Capslock2…", "About Capslock2…",
+        "版本和项目信息", "Version and project information",
+        "重新读取 Settings.ini", "Reload Settings.ini",
+        "重载脚本（重启）", "Reload script (restart)",
+        "重启 Capslock2 并加载代码改动", "Restart Capslock2 and load code changes",
+        "暂时停用或恢复 Capslock2", "Temporarily suspend or resume Capslock2",
+        "未知", "Unknown",
+        "Caps 启动器", "Caps launcher",
+        "Caps 启动器...", "Caps launcher...",
+        "搜索应用、窗口、命令或动作…", "Search apps, windows, commands or actions…",
+        "↑↓ 选择动作 · Enter 执行 · Esc 返回", "↑↓ select action · Enter run · Esc back",
+        "↑↓ 选择 · Enter 执行 · Ctrl+K 更多 · Esc 关闭", "↑↓ select · Enter run · Ctrl+K more · Esc close",
+        "输入以搜索应用、窗口和命令", "Type to search apps, windows and commands",
+        "没有匹配项", "No matches",
+        "这个条目没有更多动作", "No more actions for this item",
+        "动作：", "Actions: ",
+        "取消固定到首页", "Unpin from Home",
+        "固定到首页", "Pin to Home",
+        "打开新窗口", "Open new window",
+        "打开文件所在位置", "Open file location",
+        "最小化窗口", "Minimize window",
+        "复制窗口标题", "Copy window title",
+        "打开托管界面", "Open managed UI",
+        "打开后台托管面板", "Open managed services panel",
+        "启动器动作失败：{}", "Launcher action failed: {}",
+        "启动失败：{}", "Launch failed: {}",
+        "打开失败：{}", "Open failed: {}",
+        "保存启动器状态失败：{}", "Could not save launcher state: {}",
+        "复制窗口标题失败", "Could not copy window title",
+        "已复制窗口标题", "Window title copied",
+        "切换窗口失败：{}", "Could not switch window: {}"
+        , "助手", "Assistant"
+        , "提示词", "Prompt"
+        , "全屏", "Fullscreen"
+        , "游戏", "Game"
+        , "开机", "Startup"
+        , "启动", "Start"
+        , "关于", "About"
+        , "版本", "Version"
+        , "重载", "Reload"
+        , "刷新", "Refresh"
+        , "重启", "Restart"
+        , "暂停", "Suspend"
+        , "恢复", "Resume"
+        , "脚本", "Script"
+        , "文件夹", "Folder"
+        , "日志", "Log"
+        , "错误", "Error"
+        , "后台", "Background"
+        , "诊断", "Diagnostics"
+        , "配置", "Config"
+        , "设置", "Settings"
+        , "固定", "Pinned"
+        , "最近使用", "Recent"
+        , "已打开的窗口", "Open windows"
+        , "{} 项", "{} items"
+        , "没有匹配的动作", "No matching actions"
+        , "换个关键词，或按 Esc 返回", "Try another keyword, or press Esc to go back"
+        , "可以搜索应用、窗口、Capslock2 命令和 AI 动作", "Search apps, windows, Capslock2 commands and AI actions"
+        , "试试更短的关键词、应用名，或输入 URL / 路径", "Try a shorter keyword or app name, or enter a URL / path"
+        , "筛选动作…", "Filter actions…"
+        , "从最近使用中移除", "Remove from recent"
+        , "别名 {}", "via {}"
+        , "缩写 {}", "acronym {}"
+        , "别名匹配", "alias match"
+        , "缩写匹配", "acronym match"
+        , "首字母缩写", "initials match"
+        , "近似匹配", "near match"
+        , "近似 {}", "similar to {}"
+        , "常用命令", "Common commands"
+        , "恢复启动器居中", "Reset launcher position"
+        , "清除记住的窗口位置，下次从屏幕中央打开", "Forget the saved window position and center the launcher next time"
+        , "上移固定项", "Move pinned item up"
+        , "下移固定项", "Move pinned item down"
+        , "↑↓ 选择 · Enter 执行 · Ctrl+K 更多 · 拖动顶部移动 · Esc 关闭", "↑↓ select · Enter run · Ctrl+K more · Drag top to move · Esc close"
+        , "启动器", "Launcher"
+        , "居中", "Center"
+        , "位置", "Position"
+        , "搜索", "Search"
+        , "在 {} 搜索：{}", "Search {} for {}"
+        , "在默认浏览器中打开搜索", "Open search in the default browser"
+        , "百度", "Baidu"
+        , "人民币金额大写", "RMB uppercase amount"
+        , "已四舍五入到分", "Rounded to cents"
+        , "大写", "Uppercase"
+        , "复制带人民币前缀", "Copy with RMB prefix"
+        , "计算", "Calc"
+        , "计算器 · Enter 复制结果", "Calculator · Enter copies result"
+        , "复制为人民币大写", "Copy as RMB uppercase"
+        , "换算", "Convert"
+        , "单位换算", "Unit conversion"
+        , "长度", "Length"
+        , "重量", "Mass"
+        , "温度", "Temperature"
+        , "数据量（按 1024）", "Data size (1024)"
+        , "时间", "Time"
+        , "复制结果", "Copy result"
+        , "已复制结果", "Result copied"
+        , "复制结果失败：{}", "Could not copy result: {}"
+        , "复制搜索链接", "Copy search URL"
+        , "片段", "Snippet"
+        , "复制片段", "Copy snippet"
+        , "粘贴文本失败：{}", "Could not paste text: {}"
+        , "重复的文本片段已忽略：", "Duplicate text snippet ignored: "
+        , "文件", "File"
+        , "文件夹", "Folder"
+        , "打开所在位置", "Open location"
+        , "复制路径", "Copy path"
+        , "剪贴板", "Clipboard"
+        , "剪贴", "Clip"
+        , "剪贴板历史", "Clipboard history"
+        , "保存剪贴板历史失败：{}", "Could not save clipboard history: {}"
+        , "粘贴到来源窗口", "Paste into source window"
+        , "粘贴", "Paste"
+        , "删除此条", "Delete this entry"
+        , "复制文本", "Copy text"
+        , "清空剪贴板历史", "Clear clipboard history"
+        , "删除已保存的全部剪贴板文本", "Delete all saved clipboard text"
+        , "已清空剪贴板历史", "Clipboard history cleared"
+        , "清空", "Clear"
+        , "自定义命令", "Custom command"
+        , "自定义命令运行失败：{}", "Could not run custom command: {}"
+        , "重复的自定义命令已忽略：", "Duplicate custom command ignored: "
+        , "找不到片段：{}", "Snippet not found: {}"
+        , "片段已禁用：{}", "Snippet is disabled: {}"
+        , "找不到自定义命令：{}", "Custom command not found: {}"
+        , "自定义命令已禁用：{}", "Custom command is disabled: {}"
+        , "直接粘贴文本片段（[Snippet.<ID>]）", "Paste a text snippet directly ([Snippet.<ID>])"
+        , "直接运行自定义命令（[LauncherCommand.<ID>]）", "Run a custom command directly ([LauncherCommand.<ID>])"
+        , "执行第 N 个当前固定项", "Run the Nth currently pinned item"
+        , "PalettePin 的序号必须是正整数：{}", "PalettePin index must be a positive integer: {}"
+        , "PalettePin 执行失败：{}", "PalettePin failed: {}"
+        , "固定项 {} 不存在或当前不可用", "Pinned item {} does not exist or is currently unavailable"
+        , "文件索引重建中（上一版结果）", "File index rebuilding (previous results)"
+        , "最大化窗口", "Maximize window"
+        , "还原窗口", "Restore window"
+        , "移到显示器 {}", "Move to display {}"
+        , "关闭窗口", "Close window"
+        , "收藏", "Favorite"
+        , "取消收藏", "Remove favorite"
+        , "收藏 {} 条", "{} favorites"
+        , "已清空剪贴板历史（收藏保留）", "Clipboard history cleared (favorites kept)"
+        , "删除未收藏的剪贴板历史（收藏保留）", "Delete clipboard history except favorites (favorites are kept)"
     )
 }

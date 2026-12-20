@@ -31,5 +31,17 @@ TestMain() {
     Assert.Equal(WindowService.NextIndex(list, 999), 1, "unknown current starts at first")
     Assert.Equal(WindowService.NextIndex([], 0), 0, "empty list")
 
+    rect := WindowService.FitWindowRect(800, 600, 100, 50, 2100, 1250)
+    Assert.Equal(rect["W"], 800, "monitor move preserves width")
+    Assert.Equal(rect["H"], 600, "monitor move preserves height")
+    Assert.Equal(rect["X"], 700, "monitor move centers horizontally")
+    Assert.Equal(rect["Y"], 350, "monitor move centers vertically")
+    clamped := WindowService.FitWindowRect(2500, 1500, 0, 0, 1920, 1040)
+    Assert.Equal(clamped["W"], 1920, "monitor move clamps oversized width")
+    Assert.Equal(clamped["H"], 1040, "monitor move clamps oversized height")
+    Assert.False(WindowService().ToggleMaximizeWindow(0), "missing max target is rejected")
+    Assert.False(WindowService().MoveWindowToMonitor(0, 1), "missing move target is rejected")
+    Assert.False(WindowService().CloseWindow(0), "missing close target is rejected")
+
     Assert.Done()
 }

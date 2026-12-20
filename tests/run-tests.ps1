@@ -2,52 +2,173 @@
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
 #
 # Every AHK invocation gets /ErrorStdOut so load/runtime errors are text, not a
-# modal dialog. Any "==> Warning:" line fails the run; so does an ERROR/FAIL line
-# in a test's result file.
+# modal dialog, and runs as a directly started child process with captured
+# stdout/stderr. A timeout kills the whole process tree and waits for it.
+# Any "==> Warning:" line fails the run; so does an ERROR/FAIL line in a
+# test's result file. A unit test passes only when its freshly written result
+# file starts with "RUN <test>.ahk", has exactly one terminal
+# "DONE <executed assertions>" line with a positive count, and no lines after
+# DONE.
 param(
     [int]$TimeoutSeconds = 60
 )
 
 $root = Split-Path -Parent $PSScriptRoot
 $ahk = $env:AHK_EXE
-if (-not $ahk -or -not (Test-Path $ahk)) {
+if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) {
     $ahk = 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe'
 }
-if (-not (Test-Path $ahk)) {
+if (-not (Test-Path -LiteralPath $ahk)) {
     $cmd = Get-Command AutoHotkey64.exe -ErrorAction SilentlyContinue
     if (-not $cmd) { throw 'AutoHotkey v2 (AutoHotkey64.exe) not found' }
     $ahk = $cmd.Source
 }
 
-function Invoke-Ahk([string]$Script, [string[]]$Arguments = @()) {
-    $job = Start-Job -ScriptBlock {
-        param($exe, $file, $args0)
-        $all = @($args0) + @('/ErrorStdOut', ('"' + $file + '"'))
-        $line = '"' + $exe + '" ' + ($all -join ' ')
-        $out = & cmd.exe /c $line 2>&1 | Out-String
-        $code = $LASTEXITCODE
-        [pscustomobject]@{ Code = $code; Output = $out }
-    } -ArgumentList $ahk, $Script, $Arguments
-    $done = $job | Wait-Job -Timeout $TimeoutSeconds
-    if (-not $done) {
-        Stop-Job $job
-        Remove-Job $job -Force
-        return @{ Ok = $false; Detail = "timeout after ${TimeoutSeconds}s" }
+function Get-DescendantProcessIds([int]$ParentId) {
+    $found = @()
+    try {
+        $children = @(Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId = $ParentId" -ErrorAction Stop)
+        foreach ($child in $children) {
+            $childId = [int]$child.ProcessId
+            $found += $childId
+            $found += @(Get-DescendantProcessIds -ParentId $childId)
+        }
+    } catch {
     }
-    $result = @(Receive-Job $job)[-1]
-    Remove-Job $job -Force
-    $code = $result.Code
-    $output = [string]$result.Output
+    return $found
+}
+
+function Stop-ProcessTree([System.Diagnostics.Process]$Target) {
+    if ($Target.HasExited) { return $true }
+    $tree = @(Get-DescendantProcessIds -ParentId $Target.Id)
+    # /T walks the tree as it exists now; /F makes sure a hung process cannot
+    # sit on a confirmation prompt. The .NET calls below cover a failed
+    # taskkill and confirm every recorded descendant is really gone.
+    try {
+        & "$env:SystemRoot\System32\taskkill.exe" /PID $Target.Id /T /F 2>&1 | Out-Null
+    } catch {
+    }
+    $gone = $Target.WaitForExit(5000)
+    if (-not $gone) {
+        try { $Target.Kill() } catch {}
+        $gone = $Target.WaitForExit(5000)
+    }
+    $deadline = (Get-Date).AddSeconds(5)
+    foreach ($childId in $tree) {
+        while ($true) {
+            $alive = Get-Process -Id $childId -ErrorAction SilentlyContinue
+            if (-not $alive) { break }
+            try { $alive.Kill() } catch {}
+            if ((Get-Date) -ge $deadline) {
+                $gone = $false
+                break
+            }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    return $gone
+}
+
+function Invoke-Ahk([string]$Script, [string[]]$Arguments = @()) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $ahk
+    $argList = @($Arguments) + @('/ErrorStdOut', ('"' + $Script + '"'))
+    $psi.Arguments = ($argList -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    try {
+        [void]$proc.Start()
+    } catch {
+        return @{ Ok = $false; Detail = 'failed to start: ' + $_.Exception.Message; Code = $null; Output = ''; StdOut = ''; StdErr = ''; TimedOut = $false }
+    }
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $timeoutMs = [Math]::Max(1, $TimeoutSeconds) * 1000
+    if (-not $proc.WaitForExit($timeoutMs)) {
+        $procId = $proc.Id
+        $stopped = Stop-ProcessTree $proc
+        # Drain the redirected pipes so no stream reader is left pending.
+        [void]$outTask.Wait(2000)
+        [void]$errTask.Wait(2000)
+        try { $proc.Dispose() } catch {}
+        $detail = "timeout after ${TimeoutSeconds}s"
+        if ($stopped) { $detail += ' (process tree stopped)' }
+        else { $detail += ' (process tree stop not confirmed, pid ' + $procId + ')' }
+        return @{ Ok = $false; Detail = $detail; Code = $null; Output = ''; StdOut = ''; StdErr = ''; TimedOut = $true }
+    }
+    # The parameterless WaitForExit flushes redirected output after the
+    # timeout overload has already observed the exit.
+    $proc.WaitForExit()
+    [void]$outTask.Wait(5000)
+    [void]$errTask.Wait(5000)
+    $stdout = ''
+    $stderr = ''
+    if ($outTask.Status -eq [System.Threading.Tasks.TaskStatus]::RanToCompletion) { $stdout = [string]$outTask.Result }
+    if ($errTask.Status -eq [System.Threading.Tasks.TaskStatus]::RanToCompletion) { $stderr = [string]$errTask.Result }
+    $code = $proc.ExitCode
+    $proc.Dispose()
+    $output = $stdout
+    if ($stderr -ne '') {
+        if ($output -ne '' -and -not $output.EndsWith("`n")) { $output += "`n" }
+        $output += $stderr
+    }
     $ok = ($code -eq 0)
     $detail = "exit $code"
     if ($output -match '==> Warning:') {
         $ok = $false
-        $detail = 'warning output: ' + (($output -split "`n" | Where-Object { $_ -match '==> Warning:' } | Select-Object -First 1).Trim())
+        $detail = 'warning output: ' + (($output -split "\r?\n" | Where-Object { $_ -match '==> Warning:' } | Select-Object -First 1).Trim())
     } elseif ($output -match '(?m)^ERROR ') {
         $ok = $false
-        $detail = (($output -split "`n" | Where-Object { $_ -match '^ERROR ' } | Select-Object -First 1).Trim())
+        $detail = (($output -split "\r?\n" | Where-Object { $_ -match '^ERROR ' } | Select-Object -First 1).Trim())
     }
-    return @{ Ok = $ok; Detail = $detail }
+    return @{ Ok = $ok; Detail = $detail; Code = $code; Output = $output; StdOut = $stdout; StdErr = $stderr; TimedOut = $false }
+}
+
+function Test-UnitResult([string]$ResultPath, [string]$ScriptName) {
+    if (-not (Test-Path -LiteralPath $ResultPath)) {
+        return [pscustomobject]@{ Ok = $false; Detail = 'missing result file'; Tail = ''; Assertions = 0 }
+    }
+    $lines = @([System.IO.File]::ReadAllLines($ResultPath, [System.Text.Encoding]::UTF8))
+    if ($lines.Count -eq 0 -or (($lines -join '').Trim() -eq '')) {
+        return [pscustomobject]@{ Ok = $false; Detail = 'empty result file'; Tail = ''; Assertions = 0 }
+    }
+    $tail = (@($lines | Select-Object -Last 3) -join ' / ').Trim()
+    $fail = {
+        param($reason)
+        [pscustomobject]@{ Ok = $false; Detail = $reason; Tail = $tail; Assertions = 0 }
+    }
+    if ($lines[0] -cne ('RUN ' + $ScriptName)) {
+        return & $fail ("missing fresh RUN header (first line: '" + $lines[0] + "')")
+    }
+    $bad = @($lines | Where-Object { $_ -match '^(ERR|FAIL|ERROR)\b' -or $_ -match '^FAILED\b' })
+    if ($bad.Count -gt 0) {
+        return & $fail ('result: ' + $bad[0].Trim())
+    }
+    $done = @()
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^DONE(\s|$)') { $done += $i }
+    }
+    if ($done.Count -eq 0) {
+        return & $fail 'missing terminal DONE'
+    }
+    if ($done.Count -gt 1) {
+        return & $fail 'multiple DONE lines'
+    }
+    if ($done[0] -ne $lines.Count - 1) {
+        return & $fail ('content after DONE: ' + $lines[$done[0] + 1])
+    }
+    if ($lines[$done[0]] -notmatch '^DONE (\d+)$') {
+        return & $fail 'DONE without executed-assertion count'
+    }
+    $assertions = [int]([regex]::Match($lines[$done[0]], '^DONE (\d+)$').Groups[1].Value)
+    if ($assertions -le 0) {
+        return & $fail 'zero assertions executed'
+    }
+    return [pscustomobject]@{ Ok = $true; Detail = ''; Tail = $tail; Assertions = $assertions }
 }
 
 $sourceFiles = @((Join-Path $root 'capslock2.ahk')) + @(Get-ChildItem (Join-Path $root 'lib') -Recurse -Filter '*.ahk' | ForEach-Object { $_.FullName })
@@ -122,22 +243,33 @@ $results += Test-BareDllCall
 
 foreach ($file in (Get-ChildItem (Join-Path $PSScriptRoot 'unit') -Filter '*-test.ahk' -ErrorAction SilentlyContinue | Sort-Object Name)) {
     $resultPath = Join-Path $file.DirectoryName ($file.Name + '.result.txt')
-    if (Test-Path $resultPath) { Remove-Item $resultPath -Force }
+    if (Test-Path -LiteralPath $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
 
     $r = Invoke-Ahk $file.FullName
+    $name = 'unit/' + $file.Name
+    if ($r.TimedOut -or $null -eq $r.Code) {
+        $results += [pscustomobject]@{ Name = $name; Ok = $false; Detail = $r.Detail }
+        continue
+    }
+    $check = Test-UnitResult $resultPath $file.Name
+    if (-not $check.Ok) {
+        $detail = $check.Detail
+        if ($check.Detail -eq 'missing result file' -or $check.Detail -eq 'empty result file') {
+            $detail += " ($($r.Detail))"
+            $outLines = @(([string]$r.Output) -split "\r?\n" | Where-Object { $_.Trim() -ne '' })
+            if ($outLines.Count -gt 0) { $detail += ' | output-tail: ' + $outLines[-1].Trim() }
+        } elseif ($check.Tail) {
+            $detail += ' | result-tail: ' + $check.Tail
+        }
+        $results += [pscustomobject]@{ Name = $name; Ok = $false; Detail = $detail }
+        continue
+    }
     $ok = $r.Ok
     $detail = $r.Detail
-    if (Test-Path $resultPath) {
-        $bad = Select-String -Path $resultPath -Pattern '^(ERR|FAIL|ERROR)\b'
-        if ($bad) {
-            $ok = $false
-            $detail = 'result: ' + $bad[0].Line.Trim()
-        } elseif (-not $ok) {
-            $tail = @(Get-Content $resultPath -Tail 3)
-            $detail = "$detail | result-tail: " + ($tail -join ' / ')
-        }
+    if (-not $ok -and $check.Tail) {
+        $detail += ' | result-tail: ' + $check.Tail
     }
-    $results += [pscustomobject]@{ Name = 'unit/' + $file.Name; Ok = $ok; Detail = $detail }
+    $results += [pscustomobject]@{ Name = $name; Ok = $ok; Detail = $detail }
 }
 
 $failed = 0

@@ -110,11 +110,13 @@ class HookHost {
 
         lower := StrLower(raw)
         static mods := Map(
-            "lwin", true, "rwin", true, "lalt", true, "ralt", true,
-            "lshift", true, "rshift", true, "lctrl", true, "rctrl", true
+            "lwin", "lwin", "rwin", "rwin", "lalt", "lalt", "ralt", "ralt",
+            "lshift", "lshift", "rshift", "rshift",
+            "lctrl", "lctrl", "rctrl", "rctrl",
+            "lcontrol", "lctrl", "rcontrol", "rctrl"
         )
         if mods.Has(lower)
-            return {Name: lower, Kind: "modifier"}
+            return {Name: mods[lower], Kind: "modifier"}
 
         return {Name: Keymap.NormalizeKey(raw), Kind: "key"}
     }

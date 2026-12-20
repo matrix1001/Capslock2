@@ -13,6 +13,14 @@
 ; never a modal dialog that steals focus from the user.
 OnError(TestHarnessError)
 
+; App.Start() normally installs App._OnError, which would swallow an uncaught
+; test error. App tests use the hermetic seam (which never replaces this
+; handler) and call this again after every Start so the fail-fast handler is
+; definitely the active one.
+InstallHarnessErrorHandler() {
+    OnError(TestHarnessError)
+}
+
 TestHarnessError(err, mode) {
     path := A_ScriptDir . "\" . A_ScriptName . ".result.txt"
     FileAppend("ERROR " . err.Message . " @ " . err.File . ":" . err.Line . " extra=" . err.Extra . "`n" . err.Stack . "`n", path, "UTF-8")

@@ -61,6 +61,65 @@ class WindowService {
         return WinGetTitle(hwnd)
     }
 
+    QuickWindows() {
+        indexes := []
+        for idx, _ in this._quick
+            indexes.Push(idx)
+        loop indexes.Length - 1 {
+            i := A_Index + 1
+            value := indexes[i]
+            j := i - 1
+            while j >= 1 and indexes[j] > value {
+                indexes[j + 1] := indexes[j]
+                j -= 1
+            }
+            indexes[j + 1] := value
+        }
+        out := []
+        for idx in indexes {
+            hwnd := this._quick[idx]
+            if not hwnd
+                continue
+            if not WinExist("ahk_id " . hwnd) {
+                this._quick[idx] := 0
+                continue
+            }
+            out.Push(Map("Index", idx, "Hwnd", hwnd, "Title", this.TitleOf(hwnd), "Exe", this.ExeOf(hwnd)))
+        }
+        return out
+    }
+
+    ; Alt-tab-like visible top-level windows in Z order. Tool windows, untitled
+    ; helpers and DWM-cloaked UWP frames are not useful navigation targets.
+    ListVisible() {
+        out := []
+        for hwnd in WinGetList() {
+            if not hwnd or not DllCall("IsWindowVisible", "Ptr", hwnd)
+                continue
+            if (WinGetExStyle(hwnd) & 0x80)
+                continue
+            title := this.TitleOf(hwnd)
+            if (Trim(title) = "")
+                continue
+            cloaked := 0
+            try {
+                if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "Int*", &cloaked, "UInt", 4) = 0 and cloaked)
+                    continue
+            } catch {
+            }
+            exePath := ""
+            try exePath := WinGetProcessPath(hwnd)
+            out.Push(Map(
+                "Hwnd", hwnd,
+                "Title", title,
+                "Exe", this.ExeOf(hwnd),
+                "ExePath", exePath,
+                "Class", WinGetClass(hwnd)
+            ))
+        }
+        return out
+    }
+
     KillActive() {
         WinKill(WinGetID("A"))
     }
@@ -69,6 +128,63 @@ class WindowService {
         WinSetAlwaysOnTop(-1, "A")
         exStyle := WinGetExStyle("A")
         return (exStyle & 0x8) ? true : false
+    }
+
+    ToggleMaximizeWindow(hwnd) {
+        if not hwnd or not WinExist("ahk_id " . hwnd)
+            return false
+        try {
+            if WinGetMinMax(hwnd) = 1
+                WinRestore("ahk_id " . hwnd)
+            else
+                WinMaximize("ahk_id " . hwnd)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    MoveWindowToMonitor(hwnd, monitorIndex) {
+        if not hwnd or not WinExist("ahk_id " . hwnd)
+            return false
+        if (monitorIndex < 1 or monitorIndex > MonitorGetCount())
+            return false
+        try {
+            wasMaximized := WinGetMinMax(hwnd) = 1
+            if WinGetMinMax(hwnd) != 0
+                WinRestore("ahk_id " . hwnd)
+            WinGetPos(&winX, &winY, &winW, &winH, "ahk_id " . hwnd)
+            MonitorGetWorkArea(monitorIndex, &left, &top, &right, &bottom)
+            rect := WindowService.FitWindowRect(winW, winH, left, top, right, bottom)
+            WinMove(rect["X"], rect["Y"], rect["W"], rect["H"], "ahk_id " . hwnd)
+            if wasMaximized
+                WinMaximize("ahk_id " . hwnd)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    CloseWindow(hwnd) {
+        if not hwnd or not WinExist("ahk_id " . hwnd)
+            return false
+        try {
+            WinClose("ahk_id " . hwnd)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static FitWindowRect(winW, winH, left, top, right, bottom) {
+        targetW := Min(winW, right - left)
+        targetH := Min(winH, bottom - top)
+        return Map(
+            "X", left + (right - left - targetW) // 2,
+            "Y", top + (bottom - top - targetH) // 2,
+            "W", targetW,
+            "H", targetH
+        )
     }
 
     SameProcessSwitch() {

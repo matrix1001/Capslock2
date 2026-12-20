@@ -25,6 +25,7 @@ class SettingsModel {
             "ShortPress", this._config.Get("Basic", "ShortPress"),
             "PanicHotkey", this._config.Get("Basic", "PanicHotkey"),
             "Language", this._config.Get("Basic", "Language"),
+            "Theme", this._config.Get("Basic", "Theme"),
             "MsgLevel", this._config.Get("Notify", "MsgLevel")
         )
     }
@@ -168,6 +169,138 @@ class SettingsModel {
         }
     }
 
+    ; === Launcher extensions ===
+    LauncherSettings() {
+        return Map(
+            "FileEnabled", this._config.Get("FileSearch", "Enabled"),
+            "FileDirs", this._config.Get("FileSearch", "Dirs"),
+            "FileExclude", this._config.Get("FileSearch", "Exclude"),
+            "ClipEnabled", this._config.Get("ClipboardHistory", "Enabled"),
+            "ClipLimit", this._config.Get("ClipboardHistory", "Limit")
+        )
+    }
+
+    ; [Id, Label, Alias, Text (decoded multiline), Enabled].
+    SnippetRows() {
+        rows := []
+        for entry in this._config.GetSnippets()
+            rows.Push([entry["Id"], entry["Label"], entry["Alias"],
+                LauncherSnippets.Decode(entry["Text"]), entry["Enabled"] ? 1 : 0])
+        return rows
+    }
+
+    ; [Id, Label, Alias, Program, Arguments, WorkingDir, RunAsAdmin, Enabled].
+    CustomCommandRows() {
+        rows := []
+        for entry in this._config.GetCustomCommands()
+            rows.Push([entry["Id"], entry["Label"], entry["Alias"], entry["Program"],
+                entry["Arguments"], entry["WorkingDir"], entry["RunAsAdmin"] ? 1 : 0,
+                entry["Enabled"] ? 1 : 0])
+        return rows
+    }
+
+    ValidateSnippets(rows) {
+        errors := []
+        seen := Map()
+        for row in rows {
+            id := Trim(row[1])
+            if (id = "") {
+                errors.Push(Strings.T("文本片段 ID 不能为空"))
+                continue
+            }
+            if not RegExMatch(id, "^[^\[\]\r\n=]{1,64}$") {
+                errors.Push(Format(Strings.T("文本片段 ID 不能包含 [ ] = 或换行（最多 64 个字符）：{}"), id))
+                continue
+            }
+            lower := StrLower(id)
+            if seen.Has(lower)
+                errors.Push(Format(Strings.T("重复的文本片段 ID：{}"), id))
+            seen[lower] := true
+            if (Trim(row[4]) = "")
+                errors.Push(Format(Strings.T("文本片段“{}”缺少正文"), id))
+        }
+        return errors
+    }
+
+    ValidateCustomCommands(rows) {
+        errors := []
+        seen := Map()
+        for row in rows {
+            id := Trim(row[1])
+            if (id = "") {
+                errors.Push(Strings.T("自定义命令 ID 不能为空"))
+                continue
+            }
+            if not RegExMatch(id, "^[^\[\]\r\n=]{1,64}$") {
+                errors.Push(Format(Strings.T("自定义命令 ID 不能包含 [ ] = 或换行（最多 64 个字符）：{}"), id))
+                continue
+            }
+            lower := StrLower(id)
+            if seen.Has(lower)
+                errors.Push(Format(Strings.T("重复的自定义命令 ID：{}"), id))
+            seen[lower] := true
+            if (Trim(row[4]) = "")
+                errors.Push(Format(Strings.T("自定义命令“{}”缺少 Program"), id))
+        }
+        return errors
+    }
+
+    ApplySnippets(rows) {
+        for section in this._config.SectionNames() {
+            if RegExMatch(section, "i)^Snippet\.")
+                this._config.RemoveSection(section)
+        }
+        for row in rows {
+            id := Trim(row[1])
+            fields := Map("Text", LauncherSnippets.Encode(row[4]), "Enabled", row[5] ? "1" : "0")
+            label := Trim(row[2])
+            alias := Trim(row[3])
+            if (label != "")
+                fields["Label"] := label
+            if (alias != "")
+                fields["Alias"] := alias
+            this._config.Replace("Snippet." . id, fields)
+        }
+    }
+
+    ApplyCustomCommands(rows) {
+        for section in this._config.SectionNames() {
+            if RegExMatch(section, "i)^LauncherCommand\.")
+                this._config.RemoveSection(section)
+        }
+        for row in rows {
+            fields := Map(
+                "Program", Trim(row[4]),
+                "RunAsAdmin", row[7] ? "1" : "0",
+                "Enabled", row[8] ? "1" : "0"
+            )
+            label := Trim(row[2])
+            alias := Trim(row[3])
+            arguments := Trim(row[5])
+            workingDir := Trim(row[6])
+            if (label != "")
+                fields["Label"] := label
+            if (alias != "")
+                fields["Alias"] := alias
+            if (arguments != "")
+                fields["Arguments"] := arguments
+            if (workingDir != "")
+                fields["WorkingDir"] := workingDir
+            this._config.Replace("LauncherCommand." . Trim(row[1]), fields)
+        }
+    }
+
+    ApplyFileSearch(values) {
+        this._config.Set("FileSearch", "Enabled", values["FileEnabled"])
+        this._config.Set("FileSearch", "Dirs", Trim(values["FileDirs"]))
+        this._config.Set("FileSearch", "Exclude", Trim(values["FileExclude"]))
+    }
+
+    ApplyClipboardHistory(values) {
+        this._config.Set("ClipboardHistory", "Enabled", values["ClipEnabled"])
+        this._config.Set("ClipboardHistory", "Limit", values["ClipLimit"])
+    }
+
     AdapterNames() => this._registry.Names()
 
     AdapterInfo(name) {
@@ -306,7 +439,7 @@ class SettingsModel {
     }
 
     ApplyBasic(values) {
-        for key in ["Admin", "StartUp", "DisableOnFullScreen", "ScriptMonitor", "SettingMonitor", "DoubleTapLatch", "DoubleTapMs", "Python", "PythonTimeout", "Proxy", "ShortPress", "PanicHotkey", "Language"]
+        for key in ["Admin", "StartUp", "DisableOnFullScreen", "ScriptMonitor", "SettingMonitor", "DoubleTapLatch", "DoubleTapMs", "Python", "PythonTimeout", "Proxy", "ShortPress", "PanicHotkey", "Language", "Theme"]
             this._config.Set("Basic", key, values[key])
         this._config.Set("Notify", "MsgLevel", values["MsgLevel"])
     }

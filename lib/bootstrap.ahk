@@ -28,6 +28,13 @@
 #Include services\translate.ahk
 #Include services\ai.ahk
 #Include services\python.ahk
+#Include services\launcher.ahk
+#Include services\launcher_tools.ahk
+#Include services\launcher_snippets.ahk
+#Include services\launcher_actions.ahk
+#Include services\launcher_shortcuts.ahk
+#Include services\launcher_file_index.ahk
+#Include services\clipboard_history.ahk
 
 #Include ui\strings.ahk
 #Include ui\strings_settings.ahk
@@ -41,9 +48,11 @@
 #Include ui\ui_dark.ahk
 #Include ui\notify.ahk
 #Include ui\result_popup.ahk
+#Include ui\markdown_rtf.ahk
 #Include ui\ai_chat_popup.ahk
 #Include ui\prompt_input.ahk
 #Include ui\action_menu.ahk
+#Include ui\launcher.ahk
 #Include ui\diagnostics.ahk
 #Include ui\about.ahk
 #Include ui\managed_panel.ahk

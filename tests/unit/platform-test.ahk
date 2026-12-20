@@ -193,6 +193,8 @@ TestMain() {
     res := processes.RunBounded("cmd /c ping -n 5 127.0.0.1", 1)
     Assert.False(res.Ok, "bounded command times out")
     Assert.Equal(res.Failure.Code, "timeout", "timeout code")
+    Assert.True(res.Failure.HasProp("Terminated"), "timeout reports kill confirmation")
+    Assert.True(res.Failure.Terminated, "timed-out process tree is confirmed dead")
 
     Assert.Done()
 }

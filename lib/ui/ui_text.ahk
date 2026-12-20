@@ -63,4 +63,44 @@ class UiText {
         }
         return NumGet(rect, 12, "Int")
     }
+
+    ; A one-visible-line multiline Edit draws text from the top of its client
+    ; area. Center that formatting rectangle so the caret and text sit in the
+    ; vertical middle regardless of the control's outer height.
+    static CenterEditText(ctrl) {
+        if not IsObject(ctrl) or not ctrl.Hwnd
+            return false
+        hwnd := ctrl.Hwnd
+        client := Buffer(16, 0)
+        if not DllCall("user32\GetClientRect", "Ptr", hwnd, "Ptr", client.Ptr)
+            return false
+        right := NumGet(client, 8, "Int")
+        bottom := NumGet(client, 12, "Int")
+        lineH := this.EditHeight("Ag", this.FontOf(ctrl), 100000)
+        if (right <= 0 or bottom <= 0 or lineH <= 0)
+            return false
+        inset := Max(0, (bottom - lineH) // 2)
+        rect := Buffer(16, 0)
+        NumPut("Int", 0, rect, 0)
+        NumPut("Int", inset, rect, 4)
+        NumPut("Int", right, rect, 8)
+        NumPut("Int", bottom - inset, rect, 12)
+        DllCall("user32\SendMessageW", "Ptr", hwnd, "UInt", 0x00B3, "Ptr", 0, "Ptr", rect.Ptr)
+        return true
+    }
+
+    ; True while an IME is composing text for this control. Enter/Esc belong
+    ; to the input method in that state; the host must not submit or close.
+    static IsComposing(hwnd) {
+        try {
+            himc := DllCall("imm32\ImmGetContext", "Ptr", hwnd, "Ptr")
+            if not himc
+                return false
+            length := DllCall("imm32\ImmGetCompositionStringW", "Ptr", himc, "UInt", 8, "Ptr", 0, "UInt", 0, "Int")
+            DllCall("imm32\ImmReleaseContext", "Ptr", hwnd, "Ptr", himc)
+            return length > 0
+        } catch {
+            return false
+        }
+    }
 }

@@ -2,8 +2,40 @@
 #Warn All, StdOut
 #Include ..\lib\harness.ahk
 #Include ..\..\lib\core\result.ahk
+#Include ..\..\lib\core\text.ahk
+#Include ..\..\lib\vendor\json.ahk
+#Include ..\..\lib\core\json.ahk
 #Include ..\..\lib\platform\system.ahk
+#Include ..\..\lib\services\clipboard_history.ahk
 #Include ..\lib\assert.ahk
+
+class LauncherSearch {
+    static Tokenize(query) {
+        tokens := []
+        for part in StrSplit(Trim(query), " ") {
+            if (part != "")
+                tokens.Push(StrLower(part))
+        }
+        return tokens
+    }
+}
+
+class ClipConfig {
+    Get(section, key) {
+        if (key = "Enabled")
+            return 1
+        if (key = "Limit")
+            return 50
+        return ""
+    }
+}
+
+class ClipReporter {
+    Warnings := []
+    Warn(msg, context := "") {
+        this.Warnings.Push(msg)
+    }
+}
 
 TestMain()
 TestMain() {
@@ -28,5 +60,54 @@ TestMain() {
     Assert.False(ClipboardService.SelectionInRange(0x10000), "64K+ document falls back")
     Assert.False(ClipboardService.SelectionInRange(0), "empty document is not readable")
 
+    ; A corrupt history file must not look like an empty one. Before the first
+    ; overwrite it is preserved as a quarantine backup; a failed backup blocks
+    ; the save instead of destroying the original.
+    dir := A_Temp . "\capslock2-clipboard-history-test-" . Random(100000, 999999)
+    DirCreate(dir)
+    broken := dir . "\clipboard-history.json"
+    corruptText := "{not valid json"
+    WriteText(broken, corruptText)
+    history := ClipboardHistory(ClipConfig(), ClipReporter(), broken, false)
+    Assert.True(history.LoadFailed(), "corrupt history is flagged as failed load")
+    Assert.Equal(history.Count(), 0, "corrupt history starts with no usable entries")
+    Assert.True(history.RecordText("fresh entry"), "new copy is still recorded")
+    Assert.True(FileExist(broken), "history file exists after save")
+    Assert.False(history.LoadFailed(), "successful save clears the failed-load flag")
+    backup := ""
+    Loop Files, dir . "\clipboard-history.json.bak-*", "F" {
+        backup := A_LoopFileFullPath
+        break
+    }
+    Assert.True(backup != "", "corrupt history was quarantined before overwrite")
+    if (backup != "")
+        Assert.Equal(FileRead(backup, "UTF-8"), corruptText, "quarantine keeps the original bytes")
+    reloaded := ClipboardHistory(ClipConfig(), ClipReporter(), broken, false)
+    Assert.False(reloaded.LoadFailed(), "new history file loads cleanly")
+    Assert.Equal(reloaded.Count(), 1, "new history entry persists")
+
+    structural := dir . "\structural.json"
+    WriteText(structural, '{"Items":"not-an-array","Favorites":[]}')
+    badShape := ClipboardHistory(ClipConfig(), ClipReporter(), structural, false)
+    Assert.True(badShape.LoadFailed(), "structurally invalid history is flagged")
+
+    dirAsFile := dir . "\unreadable.json"
+    DirCreate(dirAsFile)
+    blocker := ClipReporter()
+    unreadable := ClipboardHistory(ClipConfig(), blocker, dirAsFile, false)
+    Assert.True(unreadable.LoadFailed(), "unreadable history path is flagged")
+    unreadable.RecordText("cannot overwrite")
+    Assert.True(unreadable.LoadFailed(), "failed quarantine keeps the failed-load flag")
+    Assert.True(DirExist(dirAsFile), "unreadable original is left in place")
+    Assert.True(blocker.Warnings.Length >= 1, "failed quarantine is reported")
+
+    try DirDelete(dir, true)
+
     Assert.Done()
+}
+
+WriteText(path, text) {
+    handle := FileOpen(path, "w", "UTF-8-RAW")
+    handle.Write(text)
+    handle.Close()
 }

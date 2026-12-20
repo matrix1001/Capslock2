@@ -68,13 +68,22 @@ class UiPlacement {
 global UiDragRects := Map()
 global UiDragHooked := false
 
-UiDragSet(hwnd, x, y, w, h) {
+UiDragSet(hwnd, x, y, w, h, extraRects := "") {
     global UiDragRects, UiDragHooked
     if not UiDragHooked {
         OnMessage(0x0201, UiDragMouseDown)
         UiDragHooked := true
     }
-    UiDragRects[hwnd] := {X: x, Y: y, W: w, H: h}
+    rects := [{X: x, Y: y, W: w, H: h}]
+    if IsObject(extraRects) {
+        if (extraRects is Array) {
+            for extra in extraRects
+                rects.Push(extra)
+        } else {
+            rects.Push(extraRects)
+        }
+    }
+    UiDragRects[hwnd] := {Rects: rects}
 }
 
 UiDragRemove(hwnd) {
@@ -88,7 +97,7 @@ UiDragMouseDown(wParam, lParam, msg, hwnd) {
     target := DllCall("GetAncestor", "Ptr", hwnd, "UInt", 2, "Ptr")
     if not target or not UiDragRects.Has(target)
         return
-    rect := UiDragRects[target]
+    info := UiDragRects[target]
     ; lParam is client-relative to the window that received the message, which
     ; can be a child control. Use the live cursor and convert to the top-level
     ; client rectangle that was registered for this window.
@@ -98,7 +107,14 @@ UiDragMouseDown(wParam, lParam, msg, hwnd) {
     DllCall("ScreenToClient", "Ptr", target, "Ptr", pt.Ptr)
     x := NumGet(pt, 0, "Int")
     y := NumGet(pt, 4, "Int")
-    if (x < rect.X or y < rect.Y or x >= rect.X + rect.W or y >= rect.Y + rect.H)
+    inside := false
+    for rect in info.Rects {
+        if (x >= rect.X and y >= rect.Y and x < rect.X + rect.W and y < rect.Y + rect.H) {
+            inside := true
+            break
+        }
+    }
+    if not inside
         return
     DllCall("PostMessageW", "Ptr", target, "UInt", 0x00A1, "UPtr", 2, "Ptr", 0)
     return 0

@@ -67,13 +67,13 @@ TestMain() {
 
     started := manager.Start("Probe")
     Assert.True(started.Ok, "start queued")
-    tasks.Run()
+    Assert.True(WaitForStatus(tasks, manager, "Running"), "start reached running")
     Assert.Equal(manager.GetStatus("Probe").State, "Running", "started running")
     Assert.True(ProcessExist(exeName), "dummy process is running")
 
     stopped := manager.Stop("Probe")
     Assert.True(stopped.Ok, "stop queued")
-    tasks.Run()
+    Assert.True(WaitForStatus(tasks, manager, "Stopped"), "stop reached stopped")
     Assert.Equal(manager.GetStatus("Probe").State, "Stopped", "stopped")
     Assert.False(ProcessExist(exeName), "dummy process is gone")
 
@@ -82,4 +82,18 @@ TestMain() {
     try DirDelete(dir)
 
     Assert.Done()
+}
+
+; The managed wait is timer-driven now: pump scheduled follow-up polls until the
+; real dummy process has reached the expected state (bounded).
+WaitForStatus(tasks, manager, expected, timeoutMs := 3000) {
+    deadline := A_TickCount + timeoutMs
+    loop {
+        tasks.Run()
+        if (manager.GetStatus("Probe").State = expected)
+            return true
+        if (A_TickCount >= deadline)
+            return false
+        Sleep(25)
+    }
 }

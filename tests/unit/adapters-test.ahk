@@ -4,6 +4,8 @@
 #Include ..\..\lib\core\result.ahk
 #Include ..\..\lib\core\text.ahk
 #Include ..\..\lib\platform\system.ahk
+#Include ..\..\lib\services\launcher_snippets.ahk
+#Include ..\..\lib\services\launcher_actions.ahk
 #Include ..\..\lib\ui\ui_theme.ahk
 #Include ..\..\lib\ui\ui_placement.ahk
 #Include ..\..\lib\ui\ui_text.ahk
@@ -281,6 +283,8 @@ class FakeAiPopup {
     Dismissed := 0
     Open := false
     RestoreHwnd := 0
+    Prefilled := ""
+    PrefillCalls := 0
     OnDismiss := ""
     OnFollowUp := ""
     OnRegenerate := ""
@@ -317,6 +321,10 @@ class FakeAiPopup {
     IsShown() => this.Open
     FocusComposer() {
         this.Focused += 1
+    }
+    PrefillComposer(text) {
+        this.Prefilled := text
+        this.PrefillCalls += 1
     }
 }
 
@@ -856,6 +864,46 @@ TestMain() {
     Assert.Equal(app.aiPopup.View["Status"], "busy", "assistant follow-up busy")
     app.tasks.Fn.Call()
     Assert.Equal(app.aiPopup.View["Status"], "ready", "assistant follow-up finishes")
+
+    ; Launcher handoff can pass a first prompt: one arg prefills the composer
+    ; without sending, while the second "send" arg begins the first round.
+    app := FakeApp(FakeRequest("done"))
+    adapter := BuiltinAdapters(app)
+    adapter.AiAssistant(["帮我写一封请假邮件"])
+    view := app.aiPopup.View
+    Assert.Equal(app.aiPopup.Prefilled, "帮我写一封请假邮件",
+        "assistant prefill carries the launcher query")
+    Assert.Equal(app.aiPopup.PrefillCalls, 1, "assistant prefill called once")
+    Assert.Equal(app.ai.BuildCalls, 0, "prefill opens the assistant without sending")
+    Assert.Equal(view["Status"], "ready", "prefilled assistant starts ready")
+    Assert.Equal(view["Round"], 0, "prefilled assistant has no round yet")
+    Assert.Equal(view["Blocks"].Length, 0, "prefilled text is not a transcript block yet")
+    Assert.Equal(app.aiPopup.Focused, 1, "prefilled assistant still focuses the composer")
+    Assert.Equal(app.clipboard.SelectionReads, 0, "prefill does not read a selection")
+    app.aiPopup.OnFollowUp.Call("帮我写一封请假邮件")
+    Assert.Equal(app.ai.BuildCalls, 1, "sending prefilled text starts the request")
+    Assert.Equal(app.ai.BuiltMessages[2]["content"], "帮我写一封请假邮件",
+        "prefilled text becomes the first user message")
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "ready", "prefilled assistant answer arrives")
+
+    app := FakeApp(FakeRequest("done"))
+    adapter := BuiltinAdapters(app)
+    adapter.AiAssistant(["今天天气怎么样", "send"])
+    view := app.aiPopup.View
+    Assert.Equal(app.aiPopup.PrefillCalls, 0, "direct-send handoff does not prefill")
+    Assert.Equal(app.ai.BuildCalls, 1, "direct-send handoff starts a request")
+    Assert.Equal(view["Status"], "busy", "direct-send handoff shows busy immediately")
+    Assert.Equal(view["Round"], 1, "direct-send handoff starts at round one")
+    Assert.Equal(view["Blocks"].Length, 2, "busy view has question and pending AI")
+    Assert.Equal(view["Blocks"][1]["Kind"], "ask", "launcher question is an assistant ask block")
+    Assert.Equal(view["Blocks"][1]["Text"], "今天天气怎么样", "launcher question is in the view")
+    Assert.Equal(app.ai.BuiltMessages[2]["content"], "今天天气怎么样",
+        "launcher question is the first user message")
+    Assert.Equal(app.aiPopup.Focused, 1, "direct-send handoff keeps composer focus")
+    Assert.Equal(app.clipboard.SelectionReads, 0, "direct-send handoff does not read a selection")
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "ready", "direct-send assistant answer arrives")
 
     ; Disabled AI warns once and never opens the assistant.
     app := FakeApp(FakeRequest("pending"))

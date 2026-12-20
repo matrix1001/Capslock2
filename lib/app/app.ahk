@@ -21,6 +21,9 @@ class App {
     aiPopup := ""
     promptDialog := ""
     actionMenu := ""
+    launcher := ""
+    fileIndex := ""
+    clipboardHistory := ""
     tray := ""
     watcher := ""
     autostart := ""
@@ -34,18 +37,35 @@ class App {
     _startedAt := 0
     _lastReload := 0
     _configWarningCount := 0
+    _test := ""
 
-    __New(skipAutostart := false, safeMode := false) {
+    ; The optional third argument is a test-only seam: an object with
+    ; Reporter, Hotkeys and DataDir keeps App tests off the real notification,
+    ; hotkey and clipboard-history sides of the machine. Normal launches pass
+    ; nothing and take the production path unchanged.
+    __New(skipAutostart := false, safeMode := false, testOptions := "") {
         this._skipAutostart := skipAutostart
         this._safeMode := safeMode
         if safeMode
             this._skipAutostart := true
+        if IsObject(testOptions) {
+            this._test := testOptions
+            if (testOptions.HasProp("Reporter") and IsObject(testOptions.Reporter))
+                this.reporter := testOptions.Reporter
+            if (testOptions.HasProp("Hotkeys") and IsObject(testOptions.Hotkeys))
+                this.hotkeys := testOptions.Hotkeys
+        }
     }
+
+    _Hermetic() => IsObject(this._test)
 
     Start(configOverride := "") {
         this._startedAt := A_TickCount
-        this.reporter := Notifier()
-        OnError(this._OnError.Bind(this))
+        if not IsObject(this.reporter)
+            this.reporter := Notifier()
+        ; In hermetic mode the test harness keeps its fail-fast OnError.
+        if not this._Hermetic()
+            OnError(this._OnError.Bind(this))
         OnExit(this._OnExit.Bind(this))
         loop A_Args.Length {
             if (A_Args[A_Index] = "--no-autostart")
@@ -68,6 +88,7 @@ class App {
         this.config := ConfigStore(paths, this.reporter)
         loaded := this.config.Load()
         this.reporter.Configure(this.config)
+        UiTheme.Apply(this.config.Get("Basic", "Theme"))
         Strings.Init(this.config.Get("Basic", "Language"))
         UiDark.Init()
 
@@ -92,6 +113,11 @@ class App {
         this.translate := TranslateService(this.config, this.http)
         this.ai := AiService(this.config, this.http, this._TouchConfigWatcher.Bind(this))
         this.python := PythonService(this.config, this.process)
+        this.fileIndex := LauncherFileIndex(this.config, this.tasks, this.reporter)
+        if this._Hermetic()
+            this.clipboardHistory := ClipboardHistory(this.config, this.reporter, this._test.DataDir . "\clipboard-history.json", false)
+        else
+            this.clipboardHistory := ClipboardHistory(this.config, this.reporter)
 
         this.registry := AdapterRegistry()
         RegisterBuiltinAdapters(this.registry, this)
@@ -113,7 +139,8 @@ class App {
         this.caps := CapsController(this.hook, this.keymap, this.window, this.tasks, this.reporter, this.config)
         this.input := InputService(this.caps)
         this.caps.StartSafety()
-        this.hotkeys := HotkeyBinder(this.input, this.reporter, () => this.ResumeIfSuspended(), () => this.Exit())
+        if not IsObject(this.hotkeys)
+            this.hotkeys := HotkeyBinder(this.input, this.reporter, () => this.ResumeIfSuspended(), () => this.Exit())
         this.popup := ResultPopup(this.tasks, this.hotkeys)
         this.aiPopup := AiChatPopup(this.tasks, this.hotkeys)
         this.promptDialog := PromptDialog(this.tasks, this.ai, this.reporter)
@@ -134,13 +161,17 @@ class App {
             this.tasks,
             () => this._OnSettingsChanged(),
             () => this._OnScriptChanged(),
-            [A_ScriptDir . "\lib"],
-            A_ScriptFullPath
+            RuntimeLaunch.WatchDirs(A_IsCompiled, A_ScriptDir),
+            RuntimeLaunch.WatchRoot(A_IsCompiled, A_ScriptFullPath)
         )
         this.watcher.Start()
         this.tasks.Every("managed.refresh", 3000, () => this.managed.Refresh())
+        if not this._Hermetic()
+            this.tasks.After("launcher.prewarm", 2500, () => this._PrewarmLauncher())
 
-        this.autostart := AutostartService(A_Startup, A_AhkPath, A_ScriptFullPath)
+        autostartExe := A_IsCompiled ? A_ScriptFullPath : A_AhkPath
+        autostartScript := A_IsCompiled ? "" : A_ScriptFullPath
+        this.autostart := AutostartService(A_Startup, autostartExe, autostartScript)
         if this._firstRun and not this._skipAutostart
             this._AskFirstRun()
         this._EnsureAutostart()
@@ -155,6 +186,11 @@ class App {
 
     _Commands() {
         return Map(
+            "launcher", () => this.ShowLauncher(),
+            "resetLauncherPosition", () => this.ResetLauncherPosition(),
+            "clearClipboardHistory", () => this.ClearClipboardHistory(),
+            "rebuildFileIndex", () => this.RebuildFileIndex(),
+            "toggleClipboardHistoryPause", () => this.ToggleClipboardHistoryPause(),
             "settings", () => this.ShowSettings(),
             "diagnostics", () => this.ShowDiagnostics(),
             "managedPanel", () => this.ShowManagedPanel(),
@@ -179,6 +215,64 @@ class App {
         )
     }
 
+    ShowLauncher() {
+        if not IsObject(this.launcher)
+            this.launcher := LauncherUi(this.tasks, this.config, this.reporter, this.registry,
+                this.keymap, this.window, this.managed, this.ai, this.commands, this.input,
+                this.hotkeys, this._TouchConfigWatcher.Bind(this), this.fileIndex, this.clipboardHistory,
+                this.aiPopup)
+        this.launcher.Show()
+    }
+
+    ResetLauncherPosition() {
+        if IsObject(this.launcher) {
+            this.launcher.ResetSavedPosition()
+            return
+        }
+        this.config.Set("Palette", "Position", "")
+        saved := this.config.Save()
+        if not saved.Ok
+            this.reporter.Warn(Format(Strings.T("保存启动器状态失败：{}"), saved.Failure.Message), "launcher")
+    }
+
+    ClearClipboardHistory() {
+        if IsObject(this.clipboardHistory)
+            this.clipboardHistory.Clear()
+        this.reporter.Info(Strings.T("已清空剪贴板历史（收藏保留）"))
+    }
+
+    RebuildFileIndex() {
+        if not this.config.Get("FileSearch", "Enabled") {
+            this.reporter.Warn(Strings.T("文件搜索当前已关闭"), "launcher")
+            return
+        }
+        this.fileIndex.Refresh()
+        this.reporter.Info(Strings.T("已开始重建文件索引"))
+    }
+
+    ToggleClipboardHistoryPause() {
+        if not IsObject(this.clipboardHistory)
+            return
+        if not this.config.Get("ClipboardHistory", "Enabled") {
+            this.reporter.Warn(Strings.T("剪贴板历史当前已关闭"), "clipboard")
+            return
+        }
+        paused := this.clipboardHistory.TogglePause()
+        if paused
+            this.reporter.Info(Strings.T("已暂停剪贴板记录（重启后恢复）"))
+        else
+            this.reporter.Info(Strings.T("已恢复剪贴板记录"))
+    }
+
+    _PrewarmLauncher() {
+        try LauncherUi.PrewarmApps()
+        catch as e
+            this.reporter.Error(Strings.T("启动器预加载失败：") . e.Message, "launcher")
+        try this.fileIndex.Warm()
+        catch as e
+            this.reporter.Error(Strings.T("启动器预加载失败：") . e.Message, "launcher")
+    }
+
     ReloadConfig() {
         loaded := this.config.Load()
         this.reporter.Configure(this.config)
@@ -187,6 +281,7 @@ class App {
         this.managed.Reload()
         this.keymap.Reload()
         this.caps.ResetUnboundNotices()
+        UiTheme.Apply(this.config.Get("Basic", "Theme"))
         Strings.Init(this.config.Get("Basic", "Language"))
         this.tray.Rebuild()
         ; Panic is registered even in safe mode, so a reload must be able to
@@ -202,6 +297,10 @@ class App {
         this._ReportKeymapWarnings()
         if (this.config.Get("Basic", "Admin") = 1 and not A_IsAdmin)
             this.reporter.Warn(Strings.T("管理员模式需要重启后生效"), "config")
+        if IsObject(this.fileIndex)
+            try this.fileIndex.Warm()
+        catch as e
+            this.reporter.Error(Strings.T("启动器预加载失败：") . e.Message, "launcher")
         this._lastReload := A_Now
     }
 
@@ -228,12 +327,10 @@ class App {
     ; re-reads Settings.ini and does not replace the running code. Do not use
     ; the built-in Reload(): it does not preserve this app's --config argument.
     ReloadScript() {
-        target := A_AhkPath
-        if (target = "")
-            target := A_ScriptFullPath
-        command := '"' . target . '" "' . A_ScriptFullPath . '"' . this._RestartArgs()
+        reloadArgs := this._RestartArgs()
         if this._safeMode
-            command .= ' --safe-mode'
+            reloadArgs .= ' --safe-mode'
+        command := RuntimeLaunch.Command(A_IsCompiled, A_AhkPath, A_ScriptFullPath, reloadArgs)
         try Run(command)
         catch as e {
             this.reporter.Error(Strings.T("重载失败：") . e.Message, "reload")
@@ -265,7 +362,8 @@ class App {
     }
 
     ShowSettings() {
-        SettingsGui.Open(SettingsModel(this.config, this.registry, this.window), this.commands, this.reporter, this.input, this.tasks, this.hotkeys, this.ai)
+        SettingsGui.Open(SettingsModel(this.config, this.registry, this.window), this.commands, this.reporter,
+            this.input, this.tasks, this.hotkeys, this.ai, this.fileIndex, this.clipboardHistory)
     }
 
     ShowDiagnostics() {
@@ -476,13 +574,17 @@ class App {
         if this._skipAutostart
             return
         enabled := this.config.Get("Basic", "StartUp") = 1
+        linkPath := this.autostart.LinkPath()
+        linkExists := FileExist(linkPath) != ""
+        sameConfig := linkExists and this.autostart.TargetsConfig(linkPath, this.config.Path())
         if (enabled and not this.config.Explicit()
-            and FileExist(this.autostart.LinkPath())
-            and not this.autostart.Matches(this.autostart.LinkPath(), this.config.Path())) {
+            and linkExists
+            and not this.autostart.Matches(linkPath, this.config.Path())
+            and not sameConfig) {
             this.reporter.Warn(Strings.T("启动快捷方式指向另一份配置；要用 --config 启动一次才能改指向"), "startup")
             return
         }
-        outcome := this.autostart.Ensure(this.config.Path(), enabled, this.config.Explicit())
+        outcome := this.autostart.Ensure(this.config.Path(), enabled, this.config.Explicit() or sameConfig)
         if not outcome.Ok
             this.reporter.Warn(Strings.T("更新开机启动失败：") . outcome.Failure.Message, "startup")
     }
@@ -544,10 +646,7 @@ class App {
             this.reporter.Info(Strings.T("Capslock2 已经以管理员身份运行"))
             return false
         }
-        target := A_AhkPath
-        if (target = "")
-            target := A_ScriptFullPath
-        try Run('*RunAs "' . target . '" "' . A_ScriptFullPath . '"' . this._RestartArgs() . ' --restarted')
+        try Run('*RunAs ' . RuntimeLaunch.Command(A_IsCompiled, A_AhkPath, A_ScriptFullPath, this._RestartArgs() . ' --restarted'))
         catch as e {
             this.reporter.Error(Strings.T("提权失败：") . e.Message, "admin")
             return false
