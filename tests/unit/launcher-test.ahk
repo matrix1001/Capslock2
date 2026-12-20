@@ -247,6 +247,7 @@ TestMain() {
     ; Full hidden UI flow with real config, keymap, search and task services.
     tmpDir := A_Temp . "\capslock2-launcher-test-" . Random(100000, 999999)
     DirCreate(tmpDir)
+    tmpDir := LongTestPath(tmpDir)
     configPath := tmpDir . "\Settings.ini"
     store := ConfigStore({Path: configPath, Explicit: true}, NullReporter())
     store.Load()
@@ -731,8 +732,21 @@ TestMain() {
     MonitorGetWorkArea(MonitorGetPrimary(), &autoLeft, &autoTop, &autoRight, &autoBottom)
     inputCenterY := ui._placedY + ui._topPad + ui._headerH // 2
     workCenterY := autoTop + (autoBottom - autoTop) // 2
-    Assert.True(Abs(inputCenterY - workCenterY) <= 2,
-        "automatic launcher placement centers the search field vertically")
+    scale := ui._scale
+    margin := Round(8 * scale)
+    maxHeight := ui._topPad + ui._headerH + ui._gap
+        + ui._slotsVisible * ui._rowH + Round(4 * scale)
+        + ui._footerH + ui._bottomPad
+    centeredY := Round(autoTop + (autoBottom - autoTop) / 2 - ui._topPad - ui._headerH / 2)
+    canCenter := centeredY >= autoTop + margin
+        and centeredY + maxHeight <= autoBottom - margin
+    if canCenter
+        Assert.True(Abs(inputCenterY - workCenterY) <= 2,
+            "automatic launcher placement centers the search field vertically")
+    else
+        Assert.True(ui._placedY >= autoTop + margin
+            and ui._placedY + ui._height <= autoBottom - margin,
+            "automatic launcher placement stays inside a small work area")
     searchRect := Buffer(16, 0)
     DllCall("user32\SendMessageW", "Ptr", ui._edit.Hwnd, "UInt", 0x00B2,
         "Ptr", 0, "Ptr", searchRect.Ptr, "Ptr", 0)
@@ -1160,4 +1174,16 @@ TestMain() {
     try DirDelete(tmpDir, true)
     LauncherUi.ScreenReaderOverride := -1
     Assert.Done()
+}
+
+LongTestPath(path) {
+    ; GitHub's Windows runner exposes TEMP through an 8.3 short name. File
+    ; enumeration returns the long form, so tests compare paths in long form.
+    capacity := 32768
+    buf := Buffer(capacity * 2, 0)
+    length := DllCall("kernel32\GetLongPathNameW", "Str", path, "Ptr", buf.Ptr,
+        "UInt", capacity, "UInt")
+    if (length = 0 or length >= capacity)
+        return path
+    return StrGet(buf, "UTF-16")
 }

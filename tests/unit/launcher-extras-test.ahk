@@ -72,6 +72,7 @@ TestLauncherExtras() {
     ; ConfigStore exposes dynamic [Snippet.*] sections.
     tmpDir := A_Temp . "\capslock2-launcher-extras-test-" . Random(100000, 999999)
     DirCreate(tmpDir)
+    tmpDir := LongTestPath(tmpDir)
     cfg := ConfigStore({Path: tmpDir . "\Settings.ini", Explicit: true}, NullReporter())
     cfg.Load()
     cfg.Replace("Snippet.Mail", Map("Label", "我的邮箱", "Alias", "mail, email",
@@ -368,4 +369,16 @@ TestLauncherExtras() {
     FileSetAttrib("-H", hiddenPath)
     try DirDelete(tmpDir, true)
     Assert.Done()
+}
+
+LongTestPath(path) {
+    ; GitHub's Windows runner exposes TEMP through an 8.3 short name. File
+    ; enumeration returns the long form, so tests compare paths in long form.
+    capacity := 32768
+    buf := Buffer(capacity * 2, 0)
+    length := DllCall("kernel32\GetLongPathNameW", "Str", path, "Ptr", buf.Ptr,
+        "UInt", capacity, "UInt")
+    if (length = 0 or length >= capacity)
+        return path
+    return StrGet(buf, "UTF-16")
 }
