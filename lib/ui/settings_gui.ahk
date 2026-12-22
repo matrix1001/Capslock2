@@ -1503,7 +1503,11 @@ class SettingsGui {
         webCheck.Value := values["WebSearch"] ? 1 : 0
         webCheck.OnEvent("Click", (*) => this._MarkDirty())
 
-        y += 30
+        ; CheckBox auto-height follows the system's CJK font fallback. Reserve
+        ; room for its measured height instead of assuming a 30px row.
+        streamCheck.GetPos(, , , &streamCheckHeight)
+        webCheck.GetPos(, , , &webCheckHeight)
+        y += Max(30, Max(streamCheckHeight, webCheckHeight) + 10)
         this._Add("Text", "x20 y" . y . " w48", Strings.T("超时："))
         timeoutEdit := this._Add("Edit", "x70 y" . (y - 4) . " w45", values["Timeout"])
         timeoutEdit.OnEvent("Change", (*) => this._MarkDirty())
@@ -1765,7 +1769,7 @@ class SettingsGui {
         temperatureEdit := dialog.Add("Edit", "x290 y" . (y - 2) . " w90", row[7])
         dialog.Add("Text", "x390 y" . y . " w100 c" . UiTheme.TextMuted, "0-2")
         y += 28
-        status := dialog.Add("Edit", "x10 y" . y . " w610 h32 ReadOnly c" . UiTheme.TextError, "")
+        status := dialog.Add("Edit", "x10 y" . y . " w610 h32 ReadOnly -Multi c" . UiTheme.TextError, "")
         y += 42
         dialog.Add("Button", "x400 y" . y . " w70 Default", Strings.T("确定")).OnEvent("Click",
             (*) => this._SaveAiDialog(dialog, index, [nameEdit.Value, labelEdit.Value, enabledBox.Value, promptEdit.Value,
@@ -2145,7 +2149,7 @@ class SettingsGui {
         capture.OnEvent("Click", (*) => this._CaptureShortcutKey(keyEdit, capture))
         dialog.Add("Text", "x10 y74 w460 c" . UiTheme.TextMuted,
             Strings.T("会替换该条目在基础层 [Keymap] 的快捷键；应用专用覆盖和其他动作不受影响。"))
-        status := dialog.Add("Edit", "x10 y116 w460 h32 ReadOnly c" . UiTheme.TextError, "")
+        status := dialog.Add("Edit", "x10 y116 w460 h32 ReadOnly -Multi c" . UiTheme.TextError, "")
         dialog.Add("Button", "x310 y158 w70 Default", Strings.T("确定")).OnEvent("Click",
             (*) => this._SaveShortcutDialog(dialog, adapter, id, keyEdit.Value, status))
         dialog.Add("Button", "x390 y158 w70", Strings.T("取消")).OnEvent("Click",
@@ -2287,7 +2291,7 @@ class SettingsGui {
         enabledLabel := dialog.Add("Text", "x125 y" . y . " w200", Strings.T("启用"))
         enabledLabel.OnEvent("Click", (*) => enabledBox.Value := enabledBox.Value ? 0 : 1)
         y += 28
-        status := dialog.Add("Edit", "x10 y" . y . " w620 h32 ReadOnly c" . UiTheme.TextError, "")
+        status := dialog.Add("Edit", "x10 y" . y . " w620 h32 ReadOnly -Multi c" . UiTheme.TextError, "")
         y += 40
         dialog.Add("Button", "x470 y" . y . " w70 Default", Strings.T("确定")).OnEvent("Click",
             (*) => this._SaveSnippetDialog(dialog, index,
@@ -2360,7 +2364,7 @@ class SettingsGui {
         enabledLabel := dialog.Add("Text", "x360 y" . y . " w150", Strings.T("启用"))
         enabledLabel.OnEvent("Click", (*) => enabledBox.Value := enabledBox.Value ? 0 : 1)
         y += 28
-        status := dialog.Add("Edit", "x10 y" . y . " w620 h32 ReadOnly c" . UiTheme.TextError, "")
+        status := dialog.Add("Edit", "x10 y" . y . " w620 h32 ReadOnly -Multi c" . UiTheme.TextError, "")
         y += 40
         dialog.Add("Button", "x470 y" . y . " w70 Default", Strings.T("确定")).OnEvent("Click",
             (*) => this._SaveCommandDialog(dialog, index,
