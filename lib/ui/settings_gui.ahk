@@ -1548,7 +1548,9 @@ class SettingsGui {
         y += 30
         this._Add("Text", "x20 y" . y . " w540", Strings.T("动作（收藏优先，其余按文件顺序显示在 Caps+S 菜单）："))
         y += 22
-        listH := 142
+        ; Keep the list above the page card's bottom edge even when the
+        ; CheckBox row measured taller (100% DPI / different CJK fallback).
+        listH := Max(96, Min(142, 388 - y))
         this._aiList := this._Add("ListView", "x20 y" . y . " w380 h" . listH . " -Multi Grid LV0x10000", [Strings.T("名称"), Strings.T("标签"), Strings.T("提示词")])
         this._aiList.ModifyCol(1, 84)
         this._aiList.ModifyCol(2, 68)
