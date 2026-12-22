@@ -18,7 +18,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
 
 # Script zip + standalone EXE (runs the suite unless -SkipTests; -SkipExe for script only).
 # First EXE build fetches the pinned Ahk2Exe through tools/get-ahk2exe.ps1. Never tags or pushes.
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.3.0
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.4.0
+
+# Local performance baseline (hermetic App + hidden launcher + small index fixture).
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\performance-baseline.ps1
 ```
 
 - **Entry point:** `capslock2.ahk` — directives, hooks, `#Include lib\bootstrap.ahk`, `App().Start()`.
@@ -44,7 +47,7 @@ A modal error box steals focus and blocks the desktop. This applies to probes, t
 |---|---|
 | `core/` | Pure logic: `Result`/`Failure`, schema, keymap parsing, registry, paths, JSON |
 | `platform/` | Windows/AHK side effects: clipboard, process, window, WinHTTP, InputHook, autostart |
-| `services/` | Config store/watcher, keymap, Caps state machine, input facade, managed, translate, AI, Python, launcher search/app catalog |
+| `services/` | Config store/watcher, local UI state, keymap, Caps state machine, input facade, managed, translate, AI, AI write-back, update check, upgrade advice, Python, launcher search/app catalog |
 | `ui/` | `strings*`, tray, settings model/GUI and dialogs, diagnostics, about, managed panel, result popup, AI Markdown/RTF chat popup, AI action menu, Caps launcher |
 | `app/` | `TaskHost`, `HotkeyBinder`, built-in adapters, `App` composition root |
 
@@ -54,6 +57,7 @@ Contracts worth preserving:
 - `TaskHost` is the only `SetTimer` caller; `HotkeyBinder` is the only `Hotkey`/`HotIf` caller.
 - UI receives a command `Map` (`reload`, `reloadScript`, `settings`, `diagnostics`, `managedPanel`, `managedStartAll`, `managedStopAll`, `toggleFullScreen`, `toggleStartup`, `setMsgLevel`, `about`, ...) and never references `App`.
 - Services return `Result{Ok, Value, Failure}`; `App.ReportFailure` maps failure codes to Info/Warn/Error.
+- `AiApplyService` sends an explicit paste-back to the recorded source HWND/PID only; it restores the clipboard, never writes into embedded launcher chat, and the adapter falls back to copy with a warning. `UpdateChecker` is explicit-only and never polls at startup. `UpgradeAdvice` only recommends the old default `space=WindowToggleOnTop` swap when `alt_space` is free.
 
 ### Config
 
@@ -72,6 +76,7 @@ Schema defaults/types live in `ConfigSchema`; `Get("Basic", "DoubleTapMs")` retu
 - `[Basic] Language=auto|zh|en`; `auto` follows the Windows UI language.
 - Chinese text is the translation key: `Strings.T("设置...")` returns the English mapping or the source text. Tables live in `lib/ui/strings.ahk` plus `strings_settings/panels/app/services.ahk`, merged by `Strings._English()`.
 - `tests/unit/strings-test.ahk` requires that every `T()` literal in `lib/` has an English entry, values are non-empty, and modules do not disagree on the same key.
+- First-run/upgrade text comes from `App._FirstRunGuideText()` and `App._UpgradeHighlightsText()`. A local `%LOCALAPPDATA%\Capslock2\ui-state.txt` stores only the last-seen version; it is not `Settings.ini` and never touches config comments.
 - Do not translate INI keys, adapter names, RegEx patterns, raw Win32/COM error text or paths.
 - Adapter help is translated at registration, so changing the language needs **Reload Script**.
 
@@ -79,6 +84,7 @@ Schema defaults/types live in `ConfigSchema`; `Get("Basic", "DoubleTapMs")` retu
 
 - Unit tests live in `tests/unit/` and use `tests/lib/harness.ahk` + `assert.ahk`; fakes cover clock/hook/keymap/window/tasks/process/HTTP. The harness includes the string tables so every test can call `Strings.T`.
 - `/validate` after every edit; the runner fails on `==> Warning:`.
+- Performance is measured by `tools/performance-baseline.ps1`; see `docs/performance.md`. It is a local trend baseline, not a cross-machine release gate.
 - Real keyboard behaviour (Caps prefix, key-up, Alt/Win, latch, suspend/resume) cannot be automated because InputHook ignores synthetic input; verify it manually before a release using the smoke list in `docs/architecture.md`.
 - Class names and global variables share a namespace: avoid locals named `result`, `text`, `binding`, `map`, `type`, `clock`, `reporter`, `entry` where a class/function has that name. `#Warn All, StdOut` reports these as `LocalSameAsGlobal`.
 - Source files are UTF-8 without BOM. Do not round-trip them through Windows PowerShell 5.1 `Get-Content`/`Set-Content` (it decodes them as ANSI); use an editor or `[IO.File]::ReadAllText`/`WriteAllText`.
@@ -86,7 +92,7 @@ Schema defaults/types live in `ConfigSchema`; `Get("Basic", "DoubleTapMs")` retu
 ## Privacy and safety
 
 - Translation sends the selected text to MyMemory over HTTPS and caps requests at 500 UTF-8 bytes. Classic `Edit` controls are read with native messages (no clipboard); password fields are refused. Other apps fall back to the clipboard.
-- There is no telemetry. Do not add network calls beyond the documented translation, AI and explicit launcher web-search paths without updating README/FAQ and the privacy note. The launcher web-search prefix only opens the user's browser with the encoded query; the browser's subsequent request is governed by the user's browser and provider settings.
+- There is no telemetry. Do not add network calls beyond the documented translation, AI, explicit launcher web-search and explicit About → Check for updates paths without updating README/FAQ and the privacy note. Update checks contact the GitHub Releases API only after a click; they never poll at startup or download automatically. The launcher web-search prefix only opens the user's browser with the encoded query; the browser's subsequent request is governed by the user's browser and provider settings.
 - Clipboard history is local-only plain text in `%LOCALAPPDATA%\Capslock2\clipboard-history.json` (default on, configurable limit), separate from `Settings.ini`; it never invokes any network path. Temporary clipboard use during selected-text capture and launcher paste must call `ClipboardService.SuppressHistory` so internal operations do not pollute the history.
 - AI prompts may contain explicit `{{app}}`, `{{window}}` and `{{clipboard}}` placeholders; only those requested values are read and sent, and they are clipped by `[AI] MaxInputChars`. An action can override `Model`, `MaxTokens` and `Temperature`. Prompts with a nonempty `{{clipboard}}` show a source-owned pre-send confirmation (cache hits skip it), and the result window displays a context summary; the general `AiAssistant` entry does not read a selection.
 - Capslock2 stays a plain AHK script; releases also ship an Ahk2Exe-compiled portable EXE. No installer and no background service; keep it that way unless a release decision says otherwise.

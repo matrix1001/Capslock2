@@ -207,6 +207,42 @@ UiDarkListProc(hwnd, msg, wParam, lParam) {
 ; InputBox. They are ordinary dark Guis, so the owner window is disabled while
 ; WinWaitClose supplies the modal message loop.
 class UiDialog {
+    static Message(text, title, ownerHwnd := 0, buttonText := "") {
+        ownerHwnd := UiDialog._Owner(ownerHwnd)
+        if (buttonText = "")
+            buttonText := Strings.T("确定")
+        outcome := {Ok: false}
+        opts := "-Resize -MinimizeBox -MaximizeBox"
+        if ownerHwnd
+            opts := "+Owner" . ownerHwnd . " " . opts
+        dialog := Gui(opts, title)
+        dialog.BackColor := "c" . UiTheme.Bg
+        dialog.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
+        msgEdit := dialog.Add("Edit", "x16 y16 w468 h100 ReadOnly +Multi +Wrap +VScroll", text)
+        okBtn := dialog.Add("Button", "x400 y128 w84 Default", buttonText)
+        okBtn.OnEvent("Click", (*) => (outcome.Ok := true, dialog.Destroy()))
+        dialog.OnEvent("Escape", (*) => dialog.Destroy())
+        dialog.OnEvent("Close", (*) => dialog.Destroy())
+        UiDark.Apply(dialog)
+        scale := A_ScreenDPI / 96
+        msgHeight := Ceil(UiText.EditHeight(text, UiText.FontOf(msgEdit), Round(440 * scale)) / scale) + 8
+        msgHeight := Min(300, Max(64, msgHeight))
+        msgEdit.Move(16, 16, 468, msgHeight)
+        buttonY := 16 + msgHeight + 12
+        okBtn.Move(400, buttonY, 84)
+        dialogHeight := buttonY + 40
+        disabledOwner := UiDialog._DisableOwner(ownerHwnd)
+        try {
+            UiDialog._Show(dialog, ownerHwnd, 500, dialogHeight)
+            UiDark.AfterShow(dialog)
+            okBtn.Focus()
+            WinWaitClose("ahk_id " . dialog.Hwnd)
+        } finally {
+            UiDialog._RestoreOwner(ownerHwnd, disabledOwner)
+        }
+        return outcome.Ok
+    }
+
     static Confirm(text, title, ownerHwnd := 0, yesDefault := true) {
         ownerHwnd := UiDialog._Owner(ownerHwnd)
         outcome := {Yes: false}

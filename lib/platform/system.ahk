@@ -16,6 +16,15 @@ class ClipboardService {
             return ""
     }
 
+    SetText(text) {
+        try {
+            A_Clipboard := "" . text
+            return true
+        } catch {
+            return false
+        }
+    }
+
     GetSelectedText(waitSec := 0.5) {
         this.BlockedByPassword := false
         focus := this._FocusedEdit()
@@ -195,25 +204,89 @@ class ProcessService {
         ProcessClose(pidOrName)
     }
 
-    ; taskkill is itself a process. Wait (bounded) for it to finish and verify
-    ; the target is gone, so callers never delete temp files while children are
-    ; still running. Returns false when termination could not be confirmed.
+    ; taskkill is itself a process. Record the tree first, wait (bounded) for
+    ; taskkill to finish, then verify the target and its descendants are gone.
+    ; Some restricted environments deny taskkill access to our own children;
+    ; in that case terminate the recorded tree directly and confirm it exited,
+    ; so callers never delete temp files while children are still running.
     KillTree(pid, timeoutSec := 5) {
         if not ProcessExist(pid)
             return true
+        descendants := this._DescendantProcessIds(pid)
         killer := 0
         try Run("taskkill /F /T /PID " . pid, , "Hide", &killer)
         catch
-            return false
-        if not killer
-            return false
-        if ProcessWaitClose(killer, timeoutSec) != 0
+            killer := 0
+        if killer and ProcessWaitClose(killer, timeoutSec) != 0
             try ProcessClose(killer)
-        ; taskkill may exit a moment before the target handle is signaled.
-        deadline := A_TickCount + 500
-        while ProcessExist(pid) and A_TickCount < deadline
+        ; taskkill may exit a moment before the target handles are signaled.
+        if this._WaitForProcessTree(pid, descendants, 500)
+            return true
+        ; taskkill can fail with access denied even for a child process.
+        ; Terminate descendants deepest-first, then the root, and verify all.
+        for childPid in descendants
+            if ProcessExist(childPid)
+                try ProcessClose(childPid)
+        if ProcessExist(pid)
+            try ProcessClose(pid)
+        return this._WaitForProcessTree(pid, descendants, 1000)
+    }
+
+    ; Returns descendants deepest-first (children before their parent). The
+    ; Toolhelp snapshot is limited to this user's processes and needs no WMI,
+    ; PowerShell or taskkill output parsing.
+    _DescendantProcessIds(rootPid) {
+        children := Map()
+        snapshot := DllCall("CreateToolhelp32Snapshot", "UInt", 0x2, "UInt", 0, "Ptr")
+        if (snapshot = 0 or snapshot = -1)
+            return []
+        try {
+            entry := Buffer(A_PtrSize = 8 ? 568 : 556, 0)
+            NumPut("UInt", entry.Size, entry, 0)
+            ok := DllCall("Process32FirstW", "Ptr", snapshot, "Ptr", entry, "Int")
+            while ok {
+                childPid := NumGet(entry, 8, "UInt")
+                parentPid := NumGet(entry, A_PtrSize = 8 ? 32 : 24, "UInt")
+                if not children.Has(parentPid)
+                    children[parentPid] := []
+                children[parentPid].Push(childPid)
+                ok := DllCall("Process32NextW", "Ptr", snapshot, "Ptr", entry, "Int")
+            }
+        } finally {
+            DllCall("CloseHandle", "Ptr", snapshot)
+        }
+        descendants := []
+        this._CollectDescendantProcessIds(rootPid, children, descendants)
+        return descendants
+    }
+
+    _CollectDescendantProcessIds(parentPid, children, descendants) {
+        if not children.Has(parentPid)
+            return
+        for childPid in children[parentPid] {
+            this._CollectDescendantProcessIds(childPid, children, descendants)
+            descendants.Push(childPid)
+        }
+    }
+
+    _WaitForProcessTree(rootPid, descendants, timeoutMs) {
+        deadline := A_TickCount + timeoutMs
+        loop {
+            alive := ProcessExist(rootPid) != 0
+            if not alive {
+                for childPid in descendants {
+                    if ProcessExist(childPid) {
+                        alive := true
+                        break
+                    }
+                }
+            }
+            if not alive
+                return true
+            if A_TickCount >= deadline
+                return false
             Sleep(20)
-        return !ProcessExist(pid)
+        }
     }
 
     ; Starts a command, waits with a bound, and kills the tree on timeout.

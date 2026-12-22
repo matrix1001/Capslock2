@@ -183,6 +183,7 @@ class Notifier extends Reporter {
         msgH := Max(Round(18 * scale), msgH)
         cardH := msgY + msgH + pad
         hitCtrl.Move(, , cardW, cardH)
+        UiFrameBorder(g, cardW, cardH, 0, UiTheme.Divider)
         barCtrl := g.Add("Text", Format("x0 y0 w{} h{} Background{}", Round(3 * scale), cardH, accent != "" ? accent : UiTheme.ToastInfo), "")
         for ctrl in [hitCtrl, labelCtrl, msgCtrl, barCtrl]
             ctrl.OnEvent("Click", this._DismissToast.Bind(this, token))
@@ -285,7 +286,7 @@ class Notifier extends Reporter {
         card.Y := startY
         g := card.Gui
         g.Show(Format("NoActivate x{} y{} w{} h{}", card.X, startY, card.W, card.H))
-        WinSetRegion("0-0 w" . card.W . " h" . card.H . " r" . Round(UiTheme.Radius * card.Scale) . "-" . Round(UiTheme.Radius * card.Scale), card.Hwnd)
+        UiSurface.Round(card.Hwnd, card.W, card.H, Round(UiTheme.Radius * card.Scale))
         if not UiMotion.animationsEnabled() {
             WinMove(card.X, card.TargetY, card.W, card.H, "ahk_id " . card.Hwnd)
             card.Y := card.TargetY

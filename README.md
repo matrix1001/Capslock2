@@ -1,12 +1,14 @@
 <p align="center">
-  <img src="assets/banner.png" width="100%" alt="Capslock2 — 把 CapsLock 变成你的第二套键盘">
+  <img src="assets/banner.png" width="100%" alt="CapsLock2 — 以 CapsLock 为核心的全能效率工具">
 </p>
 
 <p align="center">
   <a href="https://github.com/matrix1001/Capslock2/releases/latest"><b>下载最新版</b></a>
   · <a href="#quickstart">30 秒上手</a>
+  · <a href="#overview">功能总览</a>
   · <a href="#shortcuts">快捷键</a>
   · <a href="#launcher">启动器</a>
+  · <a href="#screenshot">截图与 OCR</a>
   · <a href="#ai">AI</a>
   · <a href="docs/guide.md">使用指南</a>
   · <a href="FAQ.md">FAQ</a>
@@ -22,17 +24,9 @@
 
 ---
 
-## 为什么是 Capslock2？
+## 以 CapsLock 为核心的全能效率工具
 
-按住 CapsLock，它就是一个**修饰键层**：光标、窗口切换、翻译都能在主键区完成；`Caps+Space` 把启动器、本地工具和文件搜索放到同一个输入框；`Caps+S` 和 `Ctrl+Enter` 则直接调用 AI。松开 Caps，默认仍是普通 CapsLock（短按动作可配）。
-
-和大多数 AHK 键位脚本不同，Capslock2 **没有硬编码键位**：`Settings.ini` 一行就是一条绑定；自带左侧分类导航的设置编辑器，支持深色/浅色主题，改键和管理启动器内容不用翻代码。
-
-- **快捷键与窗口切换**：`Caps+h/j/k/l` 移动光标；`Caps+Alt+1..5` 绑定当前窗口、`Caps+1..5` 跳回；`Caps+Tab` 切换同一应用的窗口；`Caps+t` 翻译选中文本。Caps / Caps+Alt / Caps+Win 三层都可改。
-- **Caps+Space 启动器**：搜应用、文件、窗口、命令、文本片段和剪贴板历史；也能直接计算、换算、人民币大写和显式网页搜索。
-- **AI 就在 Caps 层**：`Caps+S` 对选中文字执行 AI 动作；在启动器输入问题后按 `Ctrl+Enter`，聊天直接在同一个窗口展开。支持多轮追问和 Markdown 富文本回答。
-- **改键与扩展**：应用级覆盖、命名窗口、Python 脚本、自定义函数和后台托管都在设置里管理。
-- **安全与交付**：Caps 层未绑定的键会被拦截，避免误触前台应用；有免安装 EXE 和脚本版，无后台服务，界面中英双语。
+Capslock2 是一个以 CapsLock 为入口的 Windows 效率工具：把快捷键与窗口操作、搜索启动、AI 对话、截图与 OCR 放进同一套键盘流程。
 
 <a id="quickstart"></a>
 ## 30 秒上手
@@ -48,14 +42,27 @@
 - 按住 Caps，按 `Alt+1` 绑定当前窗口；之后再按住 Caps 按 `1` 跳回（`2..5` 同理；绑定只在本次运行有效）
 - 选中文本，按 `Caps+t`：翻译
 
-配置 AI 后还可以：选中文本按 `Caps+S` 打开 AI 动作菜单；或在启动器输入问题后按 `Ctrl+Enter` 直接问 AI。
+配置 AI 后还可以：选中文本按 `Caps+S` 打开 AI 动作菜单；或在启动器输入问题后按 `Ctrl+Enter` 直接问 AI。截图从托盘菜单的 **截图...** 开始，也可以把某个按键绑定为 `Screenshot`；想直接看截图能做什么，见[截图与 OCR](#screenshot)。
 
 `Settings.ini` 会自动生成，带合理默认值；仓库里的 `Settings.ini.example` 是同一份默认配置。首次运行会弹一次上手提示，检测 PowerToys Keyboard Manager / CapsLockX / Scancode Map 等常见冲突，并询问是否随 Windows 启动。
 
 > 想从源码运行？`git clone https://github.com/matrix1001/Capslock2`，双击 `capslock2.ahk` 即可。遇到问题先看 [FAQ.md](FAQ.md)。
 
+<a id="overview"></a>
+## 功能总览
+
+| 分类 | 从哪里进入 | 主要能力 |
+|---|---|---|
+| **Caps 键层** | 按住 Caps、双击 Caps 锁定，或 `Caps+Alt` / `Caps+Win` | 光标与翻页、快速窗口、同应用切换、置顶/关闭、翻译 |
+| **启动器** | `Caps+Space` | 应用、窗口、命令、文件、文本片段和剪贴板历史搜索；计算、换算、显式网页搜索；直接问 AI |
+| **AI** | `Caps+S`、启动器 `Ctrl+Enter`、截图工具条 `AI`、OCR 结果卡 `问 AI` | 文字动作、同窗对话、流式回答、Markdown、联网搜索、写回原窗口、截图与 OCR 文本问答 |
+| **截图与 OCR** | 托盘 **截图...**，或把按键绑定为 `Screenshot` | 框选、窗口吸附、放大镜、标注、复制、保存、贴图、OCR、AI 问图 |
+| **设置与扩展** | 设置窗口、托盘、`Settings.ini` | 图形化改键与冲突校验、主题与语言、导入/导出、配置对比、Python、`lib/user.ahk`、后台托管 |
+
+与多数 AHK 键位脚本不同，Capslock2 **没有硬编码键位**：`Settings.ini` 一行就是一条绑定；带左侧分类导航、深浅主题的设置编辑器可管理键位、启动器内容、AI 动作和配置对比，不用翻代码。
+
 <a id="shortcuts"></a>
-## 核心快捷键与窗口
+## Caps 键层：光标、窗口与翻译
 
 `Caps` 不只是组合键：按住进入层，松开判定短按，双击进入锁定态（`Esc` 或再按一次 Caps 解锁）。`Caps` / `Caps+Alt` / `Caps+Win` 三层快捷键都在 `[Keymap]` 中定义，全部可改。
 
@@ -113,33 +120,79 @@
 | **自定义命令** | 命令名称 | 启动程序；参数支持日期时间和 `{{clipboard}}` |
 | **窗口和命令** | 窗口标题、`设置`、`重载脚本`、当前键位等 | 切换窗口或执行命令 |
 
-文件搜索默认开启：后台索引**桌面、文档和下载**中的文件名与所在路径，不读取文件内容；`ext:` 和 `in:` 过滤可以组合使用。可在 **设置 → 启动器 → 文件搜索** 中修改目录、排除项或关闭；文本片段、自定义命令和剪贴板历史也在 **设置 → 启动器** 管理。完整搜索范围、配置和 `Ctrl+K` 动作见[使用指南](docs/guide.md)。
-
-<a id="ai"></a>
-## AI 就在 Caps 层
-
-AI 需要在 **设置 → AI** 中填入 API Key 并启用（默认关闭）；启用后，同一套 Caps 键位多了两条入口：选中文本走 AI 动作，或在启动器里直接发起同窗对话。
+文件搜索默认开启：后台索引**桌面、文档和下载**中的文件名与所在路径，不读取文件内容；`ext:` 和 `in:` 过滤可以组合使用。可在 **设置 → 启动器 → 文件搜索** 中修改目录、排除项或关闭；文本片段、自定义命令和剪贴板历史也在 **设置 → 启动器** 管理。完整搜索范围、配置和 `Ctrl+K` 动作见[使用指南](docs/guide.md)。启动器也能直接发起 AI 对话，见 [AI](#ai)。
 
 <p align="center">
-  <a href="assets/gifs/caps-s-ai-zh.gif"><img src="assets/gifs/caps-s-ai-zh.gif" width="48%" alt="Caps+S：选中一段文字，打开动作菜单，选择总结，在结果窗查看回答"></a>
+  <a href="assets/gifs/launcher-tools-zh.gif"><img src="assets/gifs/launcher-tools-zh.gif" width="70%" alt="Caps+Space 本地小工具：同一个输入框依次计算 2+3*4、换算 10 km to mi 与 30 c to f"></a>
+</p>
+<p align="center"><sub>同一个输入框：计算与单位换算；更多本地工具见上表。</sub></p>
+
+<a id="screenshot"></a>
+## 截图与 OCR：从框选到问 AI
+
+从托盘菜单的 **截图...** 开始，或把 `[Keymap]` 里的某个按键绑定为 `Screenshot`。进入后会冻结鼠标所在显示器供框选：拖动时显示像素放大镜、坐标和颜色提示，按 `Tab` 可吸附光标下的窗口边界，方向键微调选区，拖动边角调整大小。
+
+选择区域后，工具条提供 **复制 / 保存 / 标注 / OCR / AI / 贴图 / 取消**：
+
+- **标注**：矩形、箭头、文字或模糊，可撤销并回到选区；有标注后选区锁定。没有标注时 `Backspace` 可清除当前选区。
+- **复制 / 保存 / 贴图**：复制或另存 PNG（默认写入“图片”文件夹）；贴图会把选区变成置顶小窗，可拖动、滚轮缩放、右键关闭，可同时保留多张。
+- **OCR**：有 `[AI] ApiKey` 时先把当前选区交给 DeepSeek OCR；没有 Key、断网、失败或超时自动改用 Windows 本机 OCR。识别结果出现在可编辑结果卡中，不会自动复制或退出截图；可查看原图、修改文字、复制全文或复制所选，或点 **问 AI** 继续提问。
+- **AI**：点工具条 `AI` 会把当前选区的合成图（含标注）作为图片上下文打开现有 AI 对话窗，**不会自动发送**；输入问题并发送后，图片才随第一条提问上传。关闭对话后回到截图工具条。
+- **问 AI（OCR 结果卡）**：只把当前编辑后的 OCR 文本作为上下文发送，不附原图。
+
+<p align="center">
+  <a href="assets/gifs/screenshot-annotate-zh.gif"><img src="assets/gifs/screenshot-annotate-zh.gif" width="48%" alt="截图框选本周完成度图表，点标注后用箭头指向最高柱，工具条按钮等宽排列"></a>
+  <a href="assets/gifs/screenshot-ocr-zh.gif"><img src="assets/gifs/screenshot-ocr-zh.gif" width="48%" alt="截图框选一段文字后点 OCR，右侧出现可编辑的 OCR 识别结果卡"></a>
+</p>
+<p align="center"><sub><b>标注</b>：框选 → 箭头 → 完成　·　<b>OCR</b>：识别 → 编辑 → 复制或问 AI</sub></p>
+
+<p align="center">
+  <a href="assets/gifs/screenshot-ai-zh.gif"><img src="assets/gifs/screenshot-ai-zh.gif" width="70%" alt="截图框选图表后点 AI，对话窗显示已附加截图并回答图表所示趋势"></a>
+</p>
+<p align="center"><sub>截图 AI：当前选区图作为上下文进入同一个对话窗，发送时才上传。</sub></p>
+
+OCR 结果卡打开时会暂停截图快捷键，只保留 `Esc` 返回选区；截图会话、选区和标注会保留到你明确退出。截图来源的 AI 对话不显示“粘贴到原窗口”，流式回答、多轮追问、重新生成和复制沿用现有 AI 对话窗。完整操作见[使用指南](docs/guide.md)。
+
+<a id="ai"></a>
+## AI：文字动作、对话与截图问答
+
+AI 需要在 **设置 → AI** 中填入 API Key 并启用（默认关闭）。启用后，可以从四处使用 AI：对选中文字执行动作、在启动器里同窗问答、用截图工具条把当前画面作为图片上下文提问，或在 OCR 结果卡里把编辑后的文字交给 AI。
+
+<p align="center">
+  <a href="assets/gifs/caps-s-ai-zh.gif"><img src="assets/gifs/caps-s-ai-zh.gif" width="48%" alt="Caps+S：选中一段发布计划长文，打开动作菜单并选择总结，在结果窗查看三条要点"></a>
   <a href="assets/gifs/caps-space-ai-zh.gif"><img src="assets/gifs/caps-space-ai-zh.gif" width="48%" alt="Caps+Space 输入 autohotkey 是什么，出现问 AI 候选行；Ctrl+Enter 后在同一个窗口展开回答"></a>
 </p>
 <p align="center"><sub><b>Caps+S</b>：选中文字 → 动作菜单 → 总结　·　<b>Caps+Space</b>：输入问题 → <code>Ctrl+Enter</code> → 同窗回答</sub></p>
 
-- **Caps+S**：在动作菜单里选翻译、解释、总结、润色等，或在底部输入一次性提示词。结果在独立结果窗打开，支持多轮追问和 Markdown 显示；动作和提示词可在 **设置 → AI** 配置。
-- **同窗问答**：在启动器输入问题后按 `Ctrl+Enter`；没有本地结果时也会出现“问 AI：查询”候选行。搜索框和聊天输入是同一个原生 `Edit`，输入栏原地不动，聊天从同一窗口上方展开。
+- **Caps+S 文字动作**：在动作菜单里选翻译、解释、总结、润色等，或在底部输入一次性提示词。结果在独立结果窗打开，支持多轮追问、流式回答和 Markdown 渲染；动作和提示词可在 **设置 → AI** 配置。
+- **写回原窗口**：回答完成后可按 `Ctrl+Shift+Enter`，或点击结果窗里的“粘贴到原窗口”，把最近一条最终回答的纯文本发回建立会话时的来源窗口；失败时退化为复制并保留结果窗。来自截图的 AI 会话不显示该操作。
+- **同窗问答**：在启动器输入问题后按 `Ctrl+Enter`；没有本地结果时会出现默认模式与相反模式两条 AI 候选行（例如默认联网、另一条不联网）。搜索框和聊天输入是同一个原生 `Edit`，输入栏原地不动，聊天从同一窗口上方展开。
+- **联网搜索**：使用官方 DeepSeek `deepseek-flash` 时默认联网，聊天标题行的“联网”按钮可临时切换当前对话；联网回答的来源列在回答下方，不进入复制文本。其他兼容端点不会收到联网工具字段。
+- **截图问答**：截图工具条的 `AI` 会用当前选区合成图作图片上下文；OCR 结果卡的 `问 AI` 会用编辑后的 OCR 文本作纯文本上下文；两者都只在用户发送时请求，详见[截图与 OCR](#screenshot)。
 - 输入栏始终只有 `Caps` 徽标和文字，没有发送、停止、关闭或清除按钮：`Enter` 发送、`Shift+Enter` 换行、`Esc` 取消或关闭。
 
 <a id="extend"></a>
-## 改键与扩展
+## 设置、改键与扩展
 
-- **设置里改**：设置窗口支持按键捕获、冲突校验、导入导出、深/浅主题；可编辑键位、命名窗口、AI 动作和启动器条目。
-- **应用级覆盖**：`[Keymap_<应用>]` 为单个程序定义不同绑定；`[Switch]` 保存命名窗口。
+**设置窗口**采用左侧分类导航，包含：基础、键位、窗口、后台托管、翻译、AI、启动器、配置对比。
+
+- **图形化配置**：支持按键捕获、冲突校验、导入/导出、重载与当前配置备份；界面支持深色/浅色主题和中英文切换。
+- **配置对比**：把当前已保存配置与随包的 `Settings.ini.example` 对比，按示例新增项、不同值和自己的自定义项分组；可选中单一项恢复为示例值，不会自动改其他配置。
+- **应用级覆盖**：`[Keymap_<应用>]` 为单个程序定义不同绑定；`[Switch]` 保存命名窗口。命名窗口用名称启动、最小化或切回窗口。
 - **脚本扩展**：`lib/user.ahk` 可写自定义函数；内置 Python 适配器；后台托管可管理进程、计划任务和服务。
+- **系统集成**：托盘菜单提供暂停、重载、诊断、检查更新等入口；首次运行有上手提示，版本升级会显示更新重点。
+
+<p align="center">
+  <a href="assets/gifs/config-compare-zh.gif"><img src="assets/gifs/config-compare-zh.gif" width="70%" alt="设置中的配置对比页：选中与示例不同的 Theme 项并确认，单项恢复为示例值，其他配置不变"></a>
+</p>
+<p align="center"><sub>配置对比：逐项查看与示例的差异，只恢复选中的一项。</sub></p>
 
 完整配置参考和示例见[使用指南](docs/guide.md)。
 
+<a id="changes"></a>
 ## 更新记录
+
+**3.4.0（2026-12-22）** 带来完整截图工作流（标注、贴图、OCR、截图 AI）、AI 回答写回来源窗口、配置对比页、一次性首次引导、升级重点、可选推荐键位和手动“检查更新”。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 **3.3.0** 把 AI 小助手放进 Caps 启动器的同一窗口，统一搜索框、内嵌聊天和独立结果窗的扁平 `Caps` 输入栏；启动器新增应用搜索、文件搜索、剪贴板历史、文本片段和本地小工具，并带来浅色主题、自绘结果行、无发送按钮的输入栏、独立 EXE 发布包和质量修复。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -147,15 +200,18 @@ AI 需要在 **设置 → AI** 中填入 API Key 并启用（默认关闭）；�
 
 ## 安全与隐私
 
-- Caps 层只在按住 Caps 或锁定态下生效；未绑定的键盘键会被拦截。标准 `Edit` 的取词不占用剪贴板，密码框拒绝取词。
-- 翻译文本会发往 MyMemory，AI 文本会发往你配置的 `[AI] BaseUrl`；两者只在快捷键触发时发送，没有遥测。`{{app}}`、`{{window}}`、`{{clipboard}}` 只在提示词显式需要时读取，非空剪贴板发送前会确认。
-- 只有在启动器里显式输入网页搜索前缀（默认 `g`/`b`/`bd`/`gh`）并回车时，查询才会交给浏览器发往对应搜索服务；`[WebSearch]` 可关闭或改 URL，自定义 `http://` 模板是否加密取决于你的配置。普通本地搜索不会联网。
-- 剪贴板历史默认只记录纯文本，以明文保存在本机 `%LOCALAPPDATA%\Capslock2\clipboard-history.json`，不写入 `Settings.ini`，也不上传；可在 `[ClipboardHistory]` 调整条数或关闭。复制过的密码、验证码或令牌也会被记录，敏感操作前请先关闭记录。
+- **快捷键与取词**：Caps 层只在按住 Caps 或锁定态下生效；未绑定的键盘键会被拦截。标准 `Edit` 的取词不占用剪贴板，密码框拒绝取词。
+- **翻译与 AI 文本**：翻译文本会发往 MyMemory，AI 文本会发往你配置的 `[AI] BaseUrl`；两者只在快捷键触发时发送，没有遥测。`{{app}}`、`{{window}}`、`{{clipboard}}` 只在提示词显式需要时读取，非空剪贴板发送前会确认。使用官方 DeepSeek `deepseek-flash` 时 AI 对话默认联网：DeepSeek 服务端可能根据提问搜索或读取消息中的 URL，相关查询会离开本机；可在设置 → AI 关闭“默认联网”，或在当前会话标题行临时切到“联网：关”。其他兼容端点不会发送联网工具字段。
+- **截图与 OCR 上传**：点击截图工具条的 `OCR` 时，如果配置了 `[AI] ApiKey`，当前选区的裁剪图会发往同一 BaseUrl 的 DeepSeek OCR 接口；没有 Key、断网、请求失败或超时则改用不联网的 Windows 本机 OCR。OCR 仅在点击时触发，临时截图与辅助脚本用后删除。识别结果先显示在可编辑结果卡中，只有点击复制按钮才会写入剪贴板，截图与选区保持到用户明确退出。点截图工具条的 `AI` 不会立即发送：只有在 AI 输入框按发送时才把当前选区合成图（含标注）发给 `[AI] BaseUrl`；OCR 结果卡的 `问 AI` 只发送编辑后的 OCR 文本、不附图片。
+- **启动器网页搜索**：只有在启动器里显式输入网页搜索前缀（默认 `g`/`b`/`bd`/`gh`）并回车时，查询才会交给浏览器发往对应搜索服务；`[WebSearch]` 可关闭或改 URL，自定义 `http://` 模板是否加密取决于你的配置。普通本地搜索不会联网。
+- **更新检查**：只有在“关于 Capslock2”点击“检查更新”时才请求 GitHub Releases API；启动时不查询、不自动下载或替换程序。
+- **剪贴板历史**：默认只记录纯文本，以明文保存在本机 `%LOCALAPPDATA%\Capslock2\clipboard-history.json`，不写入 `Settings.ini`，也不上传；可在 `[ClipboardHistory]` 调整条数或关闭。复制过的密码、验证码或令牌也会被记录，敏感操作前请先关闭记录。
+- **启动器快照**：启动器会把应用搜索所用的名称、启动路径和图标来源快照保存在本机 `%LOCALAPPDATA%\Capslock2\launcher-apps.json`，仅用于下次启动时先显示旧快照再后台刷新；不写入 `Settings.ini`，不上传。可在启动器关闭时删除该文件，下次扫描会重新生成。
 - 完整说明（包括 API Key 的本机保存方式和提权窗口限制）见 [使用指南](docs/guide.md)。
 
 ## 文档
 
-- [使用指南](docs/guide.md)：设置界面、默认键位、配置参考、AI、翻译、后台托管、自定义函数与开发说明
+- [使用指南](docs/guide.md)：设置界面、默认键位、配置参考、AI、翻译、截图与 OCR、后台托管、自定义函数与开发说明
 - [English guide](docs/guide-en.md)
 - [FAQ](FAQ.md) · [架构说明](docs/architecture.md) · [更新记录](CHANGELOG.md)
 - [GitHub Releases](https://github.com/matrix1001/Capslock2/releases/latest) · [问题反馈](https://github.com/matrix1001/Capslock2/issues)

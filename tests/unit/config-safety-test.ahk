@@ -80,7 +80,27 @@ TestMain() {
     Assert.True(FileExist(backupPath . ".bak"), "backup file created")
     Assert.Contains(FileRead(backupPath . ".bak", "UTF-8"), "StartUp=0", "backup keeps the content")
 
+    autoPath := caseDir . "\auto-backup.ini"
+    FileAppend("[Meta]`nVersion=2`n[Basic]`nStartUp=0`n", autoPath, "UTF-8-RAW")
+    autoStore := ConfigStore({Path: autoPath, Explicit: true}, SafetyReporter())
+    autoStore.Load()
+    originalBytes := FileRead(autoPath, "UTF-8")
+    autoStore.Set("Basic", "StartUp", 1)
+    Assert.True(autoStore.Save().Ok, "save with automatic backup succeeds")
+    Assert.Equal(FileRead(autoPath . ".bak", "UTF-8"), originalBytes,
+        "automatic save backup holds the pre-save file")
+    autoStore.Set("Basic", "StartUp", 0)
+    Assert.True(autoStore.Save().Ok, "second automatic-backup save succeeds")
+    Assert.Contains(FileRead(autoPath . ".bak", "UTF-8"), "StartUp=1",
+        "the automatic backup is the immediately previous saved state")
+    Assert.True(autoStore.RestoreBackup().Ok, "last-save backup restores")
+    autoStore.Reload()
+    Assert.Equal(autoStore.Get("Basic", "StartUp"), 1, "restored backup is read back")
+    beforeRestore := ""
+    Loop Files, autoPath . ".before-restore-*", "F"
+        beforeRestore := A_LoopFileFullPath
+    Assert.True(beforeRestore != "", "restoring keeps a timestamped copy of the replaced config")
+
     try DirDelete(caseDir, true)
     Assert.Done()
 }
-

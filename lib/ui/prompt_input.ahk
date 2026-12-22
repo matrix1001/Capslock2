@@ -6,6 +6,7 @@
 ; the Edit's own WM_KEYDOWN so IME composition keeps its normal Enter handling.
 class PromptDialog {
     _gui := ""
+    _frameBorder := ""
     _edit := ""
     _handler := ""
     _tasks := ""
@@ -97,7 +98,7 @@ class PromptDialog {
         g.MarginX := 0
         g.MarginY := 0
 
-        g.SetFont("s8 bold cFFFFFF", UiTheme.Font)
+        g.SetFont("s8 bold c" . UiTheme.OnAccent, UiTheme.Font)
         chip := g.Add("Text", Format("x{} y{} w{} h{} +0x200 +0x1 +0x80 Background{}", pad, pad + Round(2 * scale), chipSize, chipSize, UiTheme.Accent), "AI")
         this._RoundCtrl(chip, chipSize, chipSize, Round(5 * scale))
 
@@ -129,7 +130,7 @@ class PromptDialog {
         sendX := width - pad - sendW
         hintW := Max(Round(80 * scale), sendX - pad - Round(10 * scale))
         g.Add("Text", Format("x{} y{} w{} h{} +0x200 +0x80 Background{}", pad, footY, hintW, footH, UiTheme.Bg), Strings.T("Enter 发送 · Shift+Enter 换行 · Ctrl+↑/↓ 历史 · Esc 取消"))
-        g.SetFont("s9 cFFFFFF", UiTheme.Font)
+        g.SetFont("s9 c" . UiTheme.OnAccent, UiTheme.Font)
         sendBtn := g.Add("Text", Format("x{} y{} w{} h{} +0x200 +0x1 +0x80 Background{}", sendX, footY, sendW, footH, UiTheme.Accent), Strings.T("发送"))
         sendBtn.OnEvent("Click", (*) => this._Submit())
         this._RoundCtrl(sendBtn, sendW, footH, Round(6 * scale))
@@ -137,9 +138,10 @@ class PromptDialog {
 
         margin := Round(8 * scale)
         placed := UiPlacement.NearCursor(width, height, Round(12 * scale), Round(24 * scale), margin)
+        this._frameBorder := UiFrameBorder(g, width, height, 0, UiTheme.Divider)
         g.Show(Format("x{} y{} w{} h{}", placed.X, placed.Y, width, height))
         UiDragSet(g.Hwnd, 0, 0, contentRight, pad + headerH)
-        WinSetRegion("0-0 w" . width . " h" . height . " r" . Round(10 * scale) . "-" . Round(10 * scale), g.Hwnd)
+        UiSurface.Round(g.Hwnd, width, height, Round(10 * scale))
         UiMotion.FadeIn(g.Hwnd, this._tasks, "prompt.fade")
         this._gui := g
         OnMessage(0x0100, this._handler, 1)
@@ -337,6 +339,7 @@ class PromptDialog {
             this._gui := ""
         }
         this._edit := ""
+        this._frameBorder := ""
         this._onSubmit := ""
         this._prevHwnd := 0
         target := prev

@@ -135,6 +135,7 @@ ServicesEnglish() {
         "标签不能为空", "The label cannot be empty",
         "标签不能换行", "The label cannot contain line breaks",
         "HTTP 不可用", "HTTP client unavailable",
+        "网络请求失败（WinHTTP {}）", "Network request failed (WinHTTP {})",
         ; Default prompts. Empty Prompt in the INI resolves to these, so the
         ; seeded actions stay bilingual without storing text in the config.
         "请把以下内容翻译成中文。只输出译文，保留原文的格式、代码块和专有名词，不要解释，也不要加“以下是译文”之类的前后缀。", "Translate the following content into Chinese. Output only the translation, keep the original formatting, code blocks and proper nouns, and do not explain or add any preamble.",

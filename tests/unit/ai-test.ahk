@@ -96,7 +96,9 @@ TestMain() {
         parsed := Json.Parse(built.Value.Body)
         Assert.True(parsed.Ok, "request body is json")
         if parsed.Ok {
-            Assert.Equal(parsed.Value["model"], "deepseek-chat", "model in body")
+            Assert.Equal(parsed.Value["model"], "deepseek-flash", "model in body")
+            Assert.Equal(parsed.Value["thinking"]["type"], "disabled", "official DeepSeek requests disable thinking")
+            Assert.False(parsed.Value.Has("reasoning_effort"), "thinking is disabled without an effort override")
             Assert.Equal(parsed.Value["max_tokens"], 800, "max tokens in body")
             Assert.Equal(parsed.Value["messages"][1]["role"], "system", "prompt is the system message")
             Assert.Equal(parsed.Value["messages"][1]["content"], AiService.DefaultPrompt("Translate"), "default prompt used")
@@ -105,6 +107,34 @@ TestMain() {
             Assert.False(parsed.Value.Has("stream"), "stream is left at the provider default")
         }
     }
+
+    imageContent := [
+        Map("type", "text", "text", "看图"),
+        Map("type", "image_url",
+            "image_url", Map("url", "data:image/png;base64,AAAA", "detail", "high"))
+    ]
+    multimodal := [
+        Map("role", "system", "content", "系统"),
+        Map("role", "user", "content", imageContent)
+    ]
+    imageBuilt := service.Build(multimodal)
+    Assert.True(imageBuilt.Ok, "image content blocks pass build validation")
+    if imageBuilt.Ok {
+        parsedImage := Json.Parse(imageBuilt.Value.Body)
+        Assert.True(parsedImage.Ok, "image request body is json")
+        if parsedImage.Ok {
+            sentContent := parsedImage.Value["messages"][2]["content"]
+            Assert.Equal(sentContent[1]["type"], "text", "first content block is question text")
+            Assert.Equal(sentContent[2]["type"], "image_url", "second content block is image")
+            Assert.Equal(sentContent[2]["image_url"]["url"], "data:image/png;base64,AAAA",
+                "image data URL is sent unchanged")
+        }
+    }
+    Assert.Equal(AiService.MessageText(imageContent), "看图", "text extraction ignores image blocks")
+    imageTiny := MakeConfig()
+    imageTiny.Values["AI.MaxInputChars"] := 2
+    imageTinyBuilt := AiService(imageTiny, "").Build(multimodal)
+    Assert.True(imageTinyBuilt.Ok, "image base64 bytes do not count toward MaxInputChars")
 
     ; Full conversations are sent as-is: system, user, assistant, user, ...
     history := service.NewMessages(action, "hello")
@@ -120,7 +150,7 @@ TestMain() {
     }
     overrideAction := Map(
         "Id", "Translate", "Prompt", AiService.DefaultPrompt("Translate"),
-        "Model", "deepseek-reasoner", "MaxTokens", "512", "Temperature", "0.3"
+        "Model", "deepseek-v4-pro", "MaxTokens", "512", "Temperature", "0.3"
     )
     overrideBuild := service.Build(service.NewMessages(overrideAction, "hello"), overrideAction)
     Assert.True(overrideBuild.Ok, "per-action overrides build")
@@ -128,7 +158,7 @@ TestMain() {
         parsedOverride := Json.Parse(overrideBuild.Value.Body)
         Assert.True(parsedOverride.Ok, "override body is json")
         if parsedOverride.Ok {
-            Assert.Equal(parsedOverride.Value["model"], "deepseek-reasoner", "per-action model override")
+            Assert.Equal(parsedOverride.Value["model"], "deepseek-v4-pro", "per-action model override")
             Assert.Equal(parsedOverride.Value["max_tokens"], 512, "per-action max tokens override")
             Assert.Equal(parsedOverride.Value["temperature"], 0.3, "per-action temperature override")
         }
@@ -143,11 +173,42 @@ TestMain() {
         parsedFallback := Json.Parse(fallbackBuild.Value.Body)
         Assert.True(parsedFallback.Ok, "fallback body is json")
         if parsedFallback.Ok {
-            Assert.Equal(parsedFallback.Value["model"], "deepseek-chat", "blank model falls back to global")
+            Assert.Equal(parsedFallback.Value["model"], "deepseek-flash", "blank model falls back to global")
             Assert.Equal(parsedFallback.Value["max_tokens"], 800, "invalid max tokens fall back to global")
             Assert.False(parsedFallback.Value.Has("temperature"), "invalid temperature is omitted")
         }
     }
+    legacyConfig := MakeConfig()
+    legacyConfig.Values["AI.Model"] := "deepseek-chat"
+    legacyService := AiService(legacyConfig, "")
+    legacyAction := legacyService.FindAction("Translate")
+    for retiredModel in ["deepseek-chat", "deepseek-reasoner"] {
+        legacyConfig.Values["AI.Model"] := retiredModel
+        legacyBuild := legacyService.Build(legacyService.NewMessages(legacyAction, "hello"))
+        Assert.True(legacyBuild.Ok, "retired official model still builds: " . retiredModel)
+        if legacyBuild.Ok {
+            legacyBody := Json.Parse(legacyBuild.Value.Body)
+            Assert.Equal(legacyBody.Value["model"], "deepseek-flash",
+                "retired official model maps to flash: " . retiredModel)
+            Assert.Equal(legacyBody.Value["thinking"]["type"], "disabled",
+                "retired official model still disables thinking: " . retiredModel)
+        }
+    }
+    customConfig := MakeConfig()
+    customConfig.Values["AI.BaseUrl"] := "https://api.example.com/v1"
+    customConfig.Values["AI.Model"] := "deepseek-chat"
+    customService := AiService(customConfig, "")
+    customAction := customService.FindAction("Translate")
+    customBuild := customService.Build(customService.NewMessages(customAction, "hello"))
+    Assert.True(customBuild.Ok, "third-party build succeeds")
+    if customBuild.Ok {
+        customBody := Json.Parse(customBuild.Value.Body)
+        Assert.Equal(customBody.Value["model"], "deepseek-chat", "third-party keeps its model name")
+        Assert.False(customBody.Value.Has("thinking"), "third-party request gets no DeepSeek-only thinking field")
+    }
+    Assert.True(AiService.IsOfficialDeepSeek("https://api.deepseek.com/chat/completions"), "official DeepSeek URL is detected")
+    Assert.False(AiService.IsOfficialDeepSeek("https://api.deepseek.com.evil.example/chat/completions"),
+        "lookalike DeepSeek host is not official")
     Assert.Equal(AiService.ActionMaxTokens("512"), 512, "max tokens parser accepts a valid value")
     Assert.Equal(AiService.ActionMaxTokens("10"), "", "max tokens parser rejects a too-small value")
     Assert.Equal(AiService.ActionTemperature("0.3"), 0.3, "temperature parser accepts a valid value")
@@ -257,6 +318,163 @@ TestMain() {
 
     Assert.Equal(CodeOf(service.Parse("not json")), "parse", "malformed json")
 
+    ; === Streaming ===
+    streamBuild := service.Build(service.NewMessages(action, "hello"), action, true)
+    Assert.True(streamBuild.Ok, "streaming build succeeds")
+    if streamBuild.Ok {
+        streamData := Json.Parse(streamBuild.Value.Body)
+        Assert.True(streamData.Ok and streamData.Value.Has("stream"), "stream flag is added only to streaming requests")
+        Assert.Contains(streamBuild.Value.Body, '"stream":true', "stream flag is serialized as a JSON boolean")
+    }
+    Assert.False(Json.Parse(service.Build(service.NewMessages(action, "hello")).Value.Body).Value.Has("stream"),
+        "non-streaming build keeps its old payload")
+    Assert.True(service.SupportsWebSearch(action), "official Flash supports server web tools")
+    Assert.False(customService.SupportsWebSearch(customAction), "third-party endpoints cannot use DeepSeek web tools")
+
+    webBuild := service.Build(service.NewMessages(action, "hello"), "", false, true)
+    Assert.True(webBuild.Ok, "web-enabled build succeeds")
+    if webBuild.Ok {
+        webParsedRequest := Json.Parse(webBuild.Value.Body)
+        webTools := webParsedRequest.Value["tools"]
+        Assert.Equal(webTools.Length, 2, "web request declares two server tools")
+        Assert.Equal(webTools[1]["type"], "deepseek_web_search", "web search server tool")
+        Assert.Equal(webTools[2]["type"], "deepseek_read_url", "read-url server tool")
+        Assert.False(webParsedRequest.Value.Has("tool_choice"), "web tools are never forced")
+        Assert.Equal(webParsedRequest.Value["thinking"]["type"], "disabled", "web requests stay non-thinking")
+    }
+    webOffBuild := service.Build(service.NewMessages(action, "hello"), "", false, false)
+    Assert.True(webOffBuild.Ok, "web-off build succeeds")
+    if webOffBuild.Ok {
+        webOffParsed := Json.Parse(webOffBuild.Value.Body)
+        Assert.False(webOffParsed.Value.Has("tools"), "web flag off keeps the normal payload without tools")
+    }
+    foreignWebBuild := customService.Build(customService.NewMessages(customAction, "hello"), "", false, true)
+    Assert.True(foreignWebBuild.Ok, "third-party web-flag build still succeeds")
+    if foreignWebBuild.Ok {
+        foreignWebParsed := Json.Parse(foreignWebBuild.Value.Body)
+        Assert.False(foreignWebParsed.Value.Has("tools"), "third-party endpoint never receives DeepSeek web tools")
+    }
+    wireInput := [
+        Map("role", "user", "content", "hi"),
+        Map("role", "assistant", "content", "answer",
+            "server_tool_calls", [Map("index", 0, "calls", [Map("type", "deepseek_web_search")])],
+            "sources", [Map("Title", "Local only", "Url", "https://example.invalid/")])
+    ]
+    wireMessages := AiService.WireMessages(wireInput)
+    Assert.Equal(wireMessages.Length, 2, "wire message count")
+    Assert.True(wireMessages[2].Has("server_tool_calls"), "server tool calls survive wire cleanup")
+    Assert.False(wireMessages[2].Has("sources"), "local citation display metadata is not sent to the API")
+
+    decoder := AiStreamDecoder()
+    streamText := 'data: {"choices":[{"delta":{"content":"你"},"finish_reason":null}]}' . "`n`n"
+    streamText .= ': keepalive' . "`n`n"
+    streamText .= 'data: {"choices":[{"delta":{"content":"好"},"finish_reason":null}]}' . "`n`n"
+    streamText .= 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' . "`n`n"
+    streamText .= 'data: {"choices":[],"usage":{"total_tokens":5}}' . "`n`n"
+    streamText .= "data: [DONE]`n`n"
+    FeedAiText(decoder, streamText, 5)
+    Assert.Equal(decoder.Answer(), "你好", "decoder accumulates content across split UTF-8 bytes")
+    Assert.True(decoder.Done(), "decoder recognizes [DONE]")
+    decoderResult := decoder.Finish()
+    Assert.True(decoderResult.Ok, "SSE stream finishes")
+    if decoderResult.Ok {
+        Assert.Equal(decoderResult.Value.Text, "你好", "SSE stream final text")
+        Assert.False(decoderResult.Value.Truncated, "normal SSE stream is not truncated")
+    }
+
+    decoder := AiStreamDecoder()
+    FeedAiText(decoder, 'data: {"choices":[{"delta":{"content":"一"},"finish_reason":null}]}' . "`n`n")
+    Assert.Equal(decoder.Answer(), "一", "partial answer is visible before completion")
+    Assert.False(decoder.Done(), "partial stream is not done")
+
+    fencedDecoder := AiStreamDecoder()
+    FeedAiText(fencedDecoder, 'data: {"choices":[{"delta":{"content":"' . fence . 'ahk\nMsgBox 1\n' . fence . '"},"finish_reason":"stop"}]}' . "`n`n" . "data: [DONE]`n`n")
+    fencedStream := fencedDecoder.Finish()
+    Assert.Equal(fencedStream.Value.Text, "MsgBox 1", "SSE answer strips code fences")
+
+    truncatedDecoder := AiStreamDecoder()
+    FeedAiText(truncatedDecoder, 'data: {"choices":[{"delta":{"content":"长的回答"},"finish_reason":"length"}]}' . "`n`n")
+    truncatedStream := truncatedDecoder.Finish()
+    Assert.True(truncatedStream.Ok and truncatedStream.Value.Truncated, "SSE length finish marks truncation")
+
+    errorDecoder := AiStreamDecoder()
+    FeedAiText(errorDecoder, 'data: {"error":{"message":"Model Not Exist"}}' . "`n`n")
+    errorStream := errorDecoder.Finish()
+    Assert.Equal(CodeOf(errorStream), "provider", "SSE provider error")
+    Assert.Contains(errorStream.Failure.Message, "Model Not Exist", "SSE provider error message")
+
+    malformedDecoder := AiStreamDecoder()
+    FeedAiText(malformedDecoder, "data: {bad}`n`n")
+    Assert.Equal(CodeOf(malformedDecoder.Finish()), "parse", "malformed SSE payload")
+
+    emptyDecoder := AiStreamDecoder()
+    FeedAiText(emptyDecoder, "data: [DONE]`n`n")
+    Assert.Equal(CodeOf(emptyDecoder.Finish()), "empty", "empty SSE response")
+
+    jsonDecoder := AiStreamDecoder()
+    FeedAiText(jsonDecoder, '{"choices":[{"message":{"content":"JSON 回答"},"finish_reason":"stop"}]}')
+    jsonStream := jsonDecoder.Finish()
+    Assert.True(jsonStream.Ok, "compatible non-SSE JSON body falls back to normal parsing")
+    Assert.Equal(jsonStream.Value.Text, "JSON 回答", "JSON fallback answer")
+
+    reasoningDecoder := AiStreamDecoder()
+    FeedAiText(reasoningDecoder, 'data: {"choices":[{"delta":{"reasoning_content":"thinking"},"finish_reason":"length"}]}' . "`n`n")
+    reasoningStream := reasoningDecoder.Finish()
+    Assert.Equal(CodeOf(reasoningStream), "empty", "SSE reasoning-only response")
+    Assert.Equal(reasoningStream.Failure.Message, Strings.T("模型只返回了推理内容，可调大最大输出 tokens"),
+        "SSE reasoning-only hint")
+
+    ; Server web tools: annotations become de-duplicated display sources and
+    ; the raw server_tool_calls metadata is retained for later turns.
+    webMessage := Map(
+        "role", "assistant", "content", "联网回答",
+        "annotations", [
+            Map("type", "url_citation", "url_citation",
+                Map("title", "Example A", "url", "https://a.test/", "start_index", 0, "end_index", 2)),
+            Map("type", "url_citation", "url_citation",
+                Map("title", "Example A again", "url", "https://a.test/", "start_index", 0, "end_index", 2)),
+            Map("type", "url_citation", "url_citation",
+                Map("title", "", "url", "https://b.test/", "start_index", 2, "end_index", 4))
+        ],
+        "server_tool_calls", [Map("index", 0, "calls", [Map("type", "deepseek_web_search")])]
+    )
+    webBody := Json.Stringify(Map("choices", [Map("finish_reason", "stop", "message", webMessage)]))
+    webParsedBody := AiService.ParseBody(webBody)
+    Assert.True(webParsedBody.Ok, "non-stream web response parses")
+    if webParsedBody.Ok {
+        Assert.Equal(webParsedBody.Value.Text, "联网回答", "web response text")
+        Assert.Equal(webParsedBody.Value.ServerToolCalls.Length, 1, "non-stream retains server_tool_calls")
+        Assert.Equal(webParsedBody.Value.Sources.Length, 2, "annotations are de-duplicated by URL")
+        Assert.Equal(webParsedBody.Value.Sources[1]["Title"], "Example A", "source title retained")
+        Assert.Equal(webParsedBody.Value.Sources[2]["Title"], "https://b.test/", "missing source title falls back to URL")
+    }
+
+    webDecoder := AiStreamDecoder()
+    FeedAiText(webDecoder, "data: " . Json.Stringify(Map("choices", [Map("server_tool_event",
+        Map("type", "step_reasoning_done", "step", 0))])) . "`n`n")
+    Assert.Equal(webDecoder.Progress(), "", "step_reasoning_done does not start a web phase")
+    FeedAiText(webDecoder, "data: " . Json.Stringify(Map("choices", [Map("server_tool_event",
+        Map("type", "call_started", "step", 0, "call",
+            Map("type", "deepseek_web_search", "action", Map("type", "search"))))])) . "`n`n")
+    Assert.Equal(webDecoder.Progress(), "search", "call_started exposes search progress")
+    FeedAiText(webDecoder, "data: " . Json.Stringify(Map("choices", [Map("server_tool_event",
+        Map("type", "call_started", "step", 0, "call",
+            Map("type", "deepseek_read_url", "action", Map("type", "read_link"))))])) . "`n`n")
+    Assert.Equal(webDecoder.Progress(), "read", "read-link call exposes reading progress")
+    FeedAiText(webDecoder, "data: " . Json.Stringify(Map("choices", [Map("delta", Map("content", "联网")),
+        "finish_reason", ""])) . "`n`n")
+    Assert.Equal(webDecoder.Progress(), "", "answer text clears the web progress phase")
+    FeedAiText(webDecoder, "data: " . Json.Stringify(Map("choices", [Map("finish_reason", "stop",
+        "delta", Map("annotations", webMessage["annotations"], "server_tool_calls", webMessage["server_tool_calls"]))])) . "`n`n")
+    FeedAiText(webDecoder, "data: [DONE]`n`n")
+    webStream := webDecoder.Finish()
+    Assert.True(webStream.Ok, "web SSE stream finishes")
+    if webStream.Ok {
+        Assert.Equal(webStream.Value.Text, "联网", "web SSE final text")
+        Assert.Equal(webStream.Value.ServerToolCalls.Length, 1, "SSE retains server_tool_calls")
+        Assert.Equal(webStream.Value.Sources.Length, 2, "SSE annotations become de-duplicated sources")
+    }
+
     ; === Cache ===
     cacheConfig := MakeConfig()
     cacheService := AiService(cacheConfig, "")
@@ -271,7 +489,7 @@ TestMain() {
     cacheConfig.Values["AI.BaseUrl"] := "https://api.deepseek.com"
     alternateAction := Map(
         "Id", cacheAction["Id"], "Prompt", cacheAction["Prompt"],
-        "Model", "deepseek-reasoner", "MaxTokens", "", "Temperature", ""
+        "Model", "deepseek-v4-pro", "MaxTokens", "", "Temperature", ""
     )
     Assert.Equal(cacheService.Lookup(alternateAction, "hello"), "", "cache key includes the effective model")
     Assert.Equal(cacheService.Cached(), 1, "cache size")
@@ -366,16 +584,28 @@ TestMain() {
     testConfig := MakeConfig()
     testHttp := FakeTestHttp()
     testService := AiService(testConfig, testHttp)
-    testBuild := testService.BuildTest("https://api.deepseek.com/", "sk-test", "deepseek-chat", "")
+    testBuild := testService.BuildTest("https://api.deepseek.com/", "sk-test", "deepseek-flash", "")
     Assert.True(testBuild.Ok, "test request builds")
     Assert.Equal(testBuild.Value.Url, "https://api.deepseek.com/chat/completions", "test endpoint")
-    Assert.Equal(testBuild.Value.Model, "deepseek-chat", "test model")
+    Assert.Equal(testBuild.Value.Model, "deepseek-flash", "test model")
     Assert.False(testBuild.Value.PlainHttpWarning, "https test does not warn")
     testBody := Json.Parse(testBuild.Value.Body)
     Assert.True(testBody.Ok, "test body is json")
     if testBody.Ok {
         Assert.Equal(testBody.Value["max_tokens"], 1, "test request is minimal")
         Assert.Equal(testBody.Value["messages"][1]["content"], "ping", "test message")
+        Assert.Equal(testBody.Value["thinking"]["type"], "disabled", "test request disables thinking")
+    }
+    legacyTest := testService.BuildTest("https://api.deepseek.com", "sk-test", "deepseek-chat", "")
+    Assert.True(legacyTest.Ok, "legacy test model builds")
+    if legacyTest.Ok
+        Assert.Equal(legacyTest.Value.Model, "deepseek-flash", "legacy test model maps to flash")
+    foreignTest := testService.BuildTest("https://api.example.com/v1", "sk-test", "deepseek-chat", "")
+    Assert.True(foreignTest.Ok, "third-party test builds")
+    if foreignTest.Ok {
+        foreignBody := Json.Parse(foreignTest.Value.Body)
+        Assert.Equal(foreignTest.Value.Model, "deepseek-chat", "third-party test keeps its model")
+        Assert.False(foreignBody.Value.Has("thinking"), "third-party test gets no DeepSeek-only field")
     }
     Assert.Equal(CodeOf(testService.BuildTest("https://api.deepseek.com", "", "m")), "not_configured", "test needs a key")
     noKeyTest := testService.BuildTest("https://api.deepseek.com", "", "m")
@@ -385,7 +615,7 @@ TestMain() {
     if localTest.Ok
         Assert.False(localTest.Value.Headers.Has("Authorization"), "loopback test has no auth header")
 
-    testStart := testService.StartTest("https://api.deepseek.com", "sk-test", "deepseek-chat", "system", 12345)
+    testStart := testService.StartTest("https://api.deepseek.com", "sk-test", "deepseek-flash", "system", 12345)
     Assert.True(testStart.Ok, "test request starts")
     if testStart.Ok {
         Assert.True(testStart.Value.Request = "fake-request", "test request returned")
@@ -414,7 +644,7 @@ MakeConfig() {
     fake := FakeAiConfig()
     fake.Values["AI.Enabled"] := 1
     fake.Values["AI.BaseUrl"] := "https://api.deepseek.com"
-    fake.Values["AI.Model"] := "deepseek-chat"
+    fake.Values["AI.Model"] := "deepseek-flash"
     fake.Values["AI.ApiKey"] := "sk-test"
     fake.Values["AI.Timeout"] := 60
     fake.Values["AI.MaxInputChars"] := 4000
@@ -427,6 +657,21 @@ MakeConfig() {
 
 CodeOf(resultValue) {
     return resultValue.Failure.Code
+}
+
+FeedAiText(decoder, text, chunkBytes := 0) {
+    size := Max(StrPut(text, "UTF-8"), 1)
+    bytes := Buffer(size, 0)
+    StrPut(text, bytes, "UTF-8")
+    total := size - 1
+    if (chunkBytes <= 0)
+        chunkBytes := Max(total, 1)
+    offset := 0
+    while (offset < total) {
+        count := Min(chunkBytes, total - offset)
+        decoder.Feed(bytes.Ptr + offset, count)
+        offset += count
+    }
 }
 
 OkBody(content, finish, reasoning := "") {

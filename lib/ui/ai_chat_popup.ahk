@@ -40,9 +40,12 @@ class AiChatPopup {
     static BadgeH := 20
     static ToggleW := 82
     static ToggleH := 22
+    static WebW := 84
     static CloseW := 20
     static RetryW := 62
+    static StopW := 62
     static RegenW := 82
+    static ApplyW := 110
     static CopyLatestW := 92
     static CopyAllW := 72
     static ButtonH := 26
@@ -51,11 +54,14 @@ class AiChatPopup {
     static ComposerHeight := 36
     static ComposerVisibleLines := 1
     static ComposerRadius := 10
+    static FinishPaintDelayMs := 100
     static SendW := 56
     static SendH := 30
     static SourceCollapseChars := 160
     static SourcePreviewChars := 160
     static MaxSourceLines := 3
+    static StreamMinRichH := 110
+    static EmbeddedRichH := 220
     static _loaded := false
 
     _tasks := ""
@@ -66,11 +72,18 @@ class AiChatPopup {
     _title := ""
     _badge := ""
     _toggle := ""
+    _webBtn := ""
     _closeBtn := ""
+    _stopBtn := ""
     _retryBtn := ""
     _regenBtn := ""
+    _applyBtn := ""
     _copyLatestBtn := ""
     _copyAllBtn := ""
+    _copyFlashBtn := ""
+    _actionHandlers := ""
+    _actionFocus := ""
+    _focusRing := []
     _composerBorder := ""
     _composerPanel := ""
     _composerChip := ""
@@ -80,6 +93,7 @@ class AiChatPopup {
     _composerLimit := ""
     _headerDivider := ""
     _footerDivider := ""
+    _frameBorder := ""
     _footHint := ""
     _footNote := ""
     _view := ""
@@ -106,15 +120,20 @@ class AiChatPopup {
     _onDismiss := ""
     _onFollowUp := ""
     _onRegenerate := ""
+    _onApply := ""
     _onCancel := ""
     _onInputRequest := ""
+    _onWebSearch := ""
     _escBound := false
     _focusBound := false
+    _applyBound := false
+    _applyVisible := false
     _editFocused := false
     _sendEnabled := false
     _lastStopTick := 0
     _msgOn := false
     _keyHandler := ""
+    _focusMsgHandler := ""
     _restoreHwnd := 0
     _busyStep := 0
     _pendingScroll := 0
@@ -137,11 +156,22 @@ class AiChatPopup {
     _embeddedEditW := 0
     _embeddedEditH := 0
     _embeddedEditDY := 0
+    _embeddedStreaming := false
+    _webAvailable := false
+    _webEnabled := false
+    _streamingActive := false
+    _streamingRichH := 0
+    _streamingTextW := 0
+    _streamingText := ""
+    _streamingSession := 0
+    _streamingRound := 0
+    _embeddedBoxRichH := 0
 
     __New(tasks, hotkeys) {
         this._tasks := tasks
         this._hotkeys := hotkeys
         this._keyHandler := this._OnKeyDown.Bind(this)
+        this._focusMsgHandler := this._OnActionFocusMessage.Bind(this)
     }
 
     AttachEmbedded(hostOwner, hostGui, workTop := 0, workBottom := 0, layout := "") {
@@ -172,6 +202,10 @@ class AiChatPopup {
         this._onRegenerate := fn
     }
 
+    SetOnApply(fn) {
+        this._onApply := fn
+    }
+
     SetOnCancel(fn) {
         this._onCancel := fn
     }
@@ -184,7 +218,16 @@ class AiChatPopup {
         this._onInputRequest := fn
     }
 
+    SetOnWebSearch(fn) {
+        this._onWebSearch := fn
+    }
+
     IsShown() => IsObject(this._gui)
+
+    BringToFront() {
+        if IsObject(this._gui) and this._shown and not this._embedded
+            try WinActivate("ahk_id " . this._gui.Hwnd)
+    }
 
     Dismiss() {
         this._Dismiss(false)
@@ -197,15 +240,31 @@ class AiChatPopup {
     Show(view) {
         if not IsObject(this._gui)
             this._Create()
+        streaming := view.Has("Streaming") and view["Streaming"] ? true : false
+        continuing := streaming and this._streamingActive and this._shown
+            and IsObject(this._view)
+            and this._streamingSession = view["Session"]
+            and this._streamingRound = view["Round"]
+        if continuing and this._AppendStreamingView(view)
+            return
         this._PrepareView(view)
+        if (not streaming or not continuing) {
+            this._streamingActive := false
+            this._streamingRichH := 0
+            this._streamingTextW := 0
+            this._streamingText := ""
+        }
         if this._embedded {
-            oldControls := this._shown ? this._CaptureMotion() : ""
+            oldControls := (this._shown and not continuing) ? this._CaptureMotion() : ""
             if not this._shown
                 this._shown := true
             this._resizing := false
             this._motionFrom := ""
-            this._ApplyLayout(false)
+            this._embeddedStreaming := continuing
+            this._ApplyLayout(false, streaming)
             this._NotifyEmbeddedLayout(oldControls)
+            this._embeddedStreaming := false
+            this._FinishStreamingState(view, streaming)
             this._ApplyScrollBarState()
             this._ApplyComposerScrollBarState()
             this._ApplyScroll()
@@ -213,9 +272,12 @@ class AiChatPopup {
             this._SyncKeys()
             return
         }
-        if this._shown
+        if (this._shown and not continuing)
             this._motionFrom := this._CaptureMotion()
-        this._ApplyLayout(false)
+        else
+            this._motionFrom := ""
+        this._ApplyLayout(false, streaming)
+        this._FinishStreamingState(view, streaming)
         if not this._shown
             this._ShowWindow()
         else
@@ -227,10 +289,88 @@ class AiChatPopup {
         this._SyncBusy()
     }
 
+    _PendingAnswerText(view) {
+        if not IsObject(view) or not view.Has("Blocks")
+            return ""
+        blocks := view["Blocks"]
+        if (blocks.Length = 0)
+            return ""
+        last := blocks[blocks.Length]
+        if last.Has("Kind") and last["Kind"] = "ai"
+            return last.Has("Text") ? last["Text"] : ""
+        return ""
+    }
+
+    _FinishStreamingState(view, streaming) {
+        this._streamingActive := streaming
+        if streaming {
+            this._streamingSession := view["Session"]
+            this._streamingRound := view["Round"]
+            this._streamingText := this._PendingAnswerText(view)
+        } else {
+            this._streamingText := ""
+        }
+    }
+
+    ; Streaming updates reuse the already laid-out frame. Only the RichEdit
+    ; content changes: the placeholder is replaced once, then new characters
+    ; are appended in place (no full-window repaint, no layout tween).
+    _AppendStreamingView(view) {
+        newText := this._PendingAnswerText(view)
+        oldText := this._streamingText
+        if (newText = oldText) {
+            this._PrepareView(view)
+            return true
+        }
+        if (oldText != "" and SubStr(newText, 1, StrLen(oldText)) != oldText)
+            return false
+        if (oldText = "" and Trim(newText) = "") {
+            this._PrepareView(view)
+            return true
+        }
+        if (oldText = "" and Trim(newText) != "") {
+            this._PrepareView(view)
+            plan := this._BuildContent(this._streamingTextW)
+            this._SetRichText(plan["Rtf"])
+            this._streamingText := newText
+            this._pendingScroll := 0x7FFFFFFF
+            this._ApplyScrollBarState()
+            this._ApplyScroll()
+            return true
+        }
+        delta := SubStr(newText, StrLen(oldText) + 1)
+        this._PrepareView(view)
+        if (delta != "" and IsObject(this._rich)) {
+            hwnd := this._rich.Hwnd
+            length := DllCall("user32\SendMessageW", "Ptr", hwnd, "UInt", 0x000E, "Ptr", 0, "Ptr", 0, "Ptr")
+            position := Max(0, length - 1)
+            DllCall("user32\SendMessageW", "Ptr", hwnd, "UInt", 0x00B1, "Ptr", position, "Ptr", position, "Ptr")
+            DllCall("user32\SendMessageW", "Ptr", hwnd, "UInt", 0x00C2, "Ptr", 0, "Str", delta, "Ptr")
+            this._streamingText := newText
+            this._pendingScroll := 0x7FFFFFFF
+            ; Apply the bottom scroll before one paint. RichEdit invalidates the
+            ; changed text itself; forcing InvalidateRect(0,0) and toggling
+            ; WM_SETREDRAW here repainted the whole transcript ~50 times/sec and
+            ; looked like flicker. UpdateWindow only flushes those minimal
+            ; invalidations once, with the scroll already at its final position.
+            this._ApplyScroll()
+            DllCall("user32\UpdateWindow", "Ptr", hwnd)
+            return true
+        }
+        this._streamingText := newText
+        this._pendingScroll := 0x7FFFFFFF
+        this._ApplyScroll()
+        return true
+    }
+
     _NotifyEmbeddedLayout(oldControls := "") {
         if (not this._embedded or not IsObject(this._embeddedHost))
             return
         if not IsObject(oldControls) {
+            if this._embeddedStreaming {
+                try this._embeddedHost.OnAiChatLayout(this._winH, {Instant: true})
+                return
+            }
             ; First embedded layout: controls are already at their final
             ; geometry. The host reveals the final window by shrinking only
             ; its visible top region, so no native child moves during the
@@ -288,6 +428,8 @@ class AiChatPopup {
         } else if not this._sourceCollapsible
             this._sourceCollapsed := false
         this._view := view
+        this._webAvailable := (view.Has("WebAvailable") and view["WebAvailable"]) ? true : false
+        this._webEnabled := this._webAvailable and view.Has("WebSearch") and view["WebSearch"] ? true : false
     }
 
     _Create(hostGui := "") {
@@ -299,11 +441,15 @@ class AiChatPopup {
         this._scale := A_ScreenDPI / 96
         scale := this._scale
         this._embedded := IsObject(hostGui)
+        this._embeddedBoxRichH := 0
         this._flatComposer := not this._embedded
         this._composerChip := ""
         this._layoutPad := Round(AiChatPopup.Pad * scale)
         this._layoutComposerH := Round(AiChatPopup.ComposerHeight * scale)
         this._composerVisibleLines := AiChatPopup.ComposerVisibleLines
+        this._actionHandlers := Map()
+        this._actionFocus := ""
+        this._focusRing := []
         this._embeddedInputTop := 0
         this._composerY := 0
         this._sharedEdit := false
@@ -366,7 +512,7 @@ class AiChatPopup {
         }
 
         chipSize := Round(AiChatPopup.ChipSize * scale)
-        g.SetFont("s8 bold cFFFFFF", UiTheme.Font)
+        g.SetFont("s8 bold c" . UiTheme.OnAccent, UiTheme.Font)
         this._chip := g.Add("Text", Format("x0 y0 w{} h{} +0x200 +0x1 +0x80 Background{}", chipSize, chipSize, UiTheme.Accent), "AI")
         this._RoundCtrl(this._chip, chipSize, chipSize, Round(5 * scale))
 
@@ -383,16 +529,24 @@ class AiChatPopup {
         this._toggle := this._AddButton(g, Strings.T("展开原文"), UiTheme.GhostBg, UiTheme.GhostText,
             AiChatPopup.ToggleW, AiChatPopup.ToggleH, this._ToggleSource.Bind(this))
         this._toggle.Visible := false
+        this._webBtn := this._AddButton(g, Strings.T("联网：关"), UiTheme.GhostBg, UiTheme.GhostText,
+            AiChatPopup.WebW, AiChatPopup.ButtonH, this._ToggleWebSearch.Bind(this))
+        this._webBtn.Visible := false
 
         g.SetFont("s10 c" . UiTheme.TextMuted, UiTheme.Font)
         closeW := Round(AiChatPopup.CloseW * scale)
         this._closeBtn := g.Add("Text", Format("x0 y0 w{} h{} +0x200 +0x1 +0x80 Background{}", closeW, Round(24 * scale), UiTheme.Bg), Chr(0x2715))
         this._closeBtn.OnEvent("Click", (*) => this._Dismiss(true))
+        this._actionHandlers[this._closeBtn.Hwnd] := (*) => this._Dismiss(true)
 
-        this._retryBtn := this._AddButton(g, Strings.T("重试"), UiTheme.Accent, "FFFFFF",
+        this._stopBtn := this._AddButton(g, Strings.T("停止"), UiTheme.Accent, UiTheme.OnAccent,
+            AiChatPopup.StopW, AiChatPopup.ButtonH, this._OnStopButton.Bind(this))
+        this._retryBtn := this._AddButton(g, Strings.T("重试"), UiTheme.Accent, UiTheme.OnAccent,
             AiChatPopup.RetryW, AiChatPopup.ButtonH, this._InvokeRegenerate.Bind(this))
         this._regenBtn := this._AddButton(g, Strings.T("重新生成"), UiTheme.GhostBg, UiTheme.GhostText,
             AiChatPopup.RegenW, AiChatPopup.ButtonH, this._InvokeRegenerate.Bind(this))
+        this._applyBtn := this._AddButton(g, Strings.T("粘贴到原窗口"), UiTheme.Accent, UiTheme.OnAccent,
+            AiChatPopup.ApplyW, AiChatPopup.ButtonH, this._InvokeApply.Bind(this))
         this._copyLatestBtn := this._AddButton(g, Strings.T("复制回答"), UiTheme.GhostBg, UiTheme.GhostText,
             AiChatPopup.CopyLatestW, AiChatPopup.ButtonH, this._CopyLatest.Bind(this))
         this._copyAllBtn := this._AddButton(g, Strings.T("复制全部"), UiTheme.GhostBg, UiTheme.GhostText,
@@ -403,7 +557,7 @@ class AiChatPopup {
 
         this._rich := g.Add("Custom", "ClassRICHEDIT50W x0 y0 w10 h10 +0x0004 +0x0800 +0x00200000 +0x0040 -E0x200", "")
         DllCall("user32\SendMessageW", "Ptr", this._rich.Hwnd, "UInt", 0x443, "Ptr", 0, "Ptr", UiDark.ColorRef(UiTheme.Bg), "Ptr")
-        UiDark._Theme(this._rich.Hwnd, "DarkMode_Explorer")
+        UiDark._Theme(this._rich.Hwnd, UiTheme.CurrentTheme = "light" ? "" : "DarkMode_Explorer")
 
         metrics := this._ComposerGeometry(0)
         g.SetFont("s10 c" . UiTheme.TextPrimary, UiTheme.Font)
@@ -428,7 +582,7 @@ class AiChatPopup {
         } else {
             this._edit := g.Add("Edit", Format("x{} y0 w{} h{} +Multi +VScroll +Wrap +0x1000 -E0x200 +Backgroundc{}",
                 metrics["EditX"], metrics["EditW"], metrics["EditH"], UiTheme.ControlBg), "")
-            UiDark._Theme(this._edit.Hwnd, "DarkMode_Explorer")
+            UiDark._Theme(this._edit.Hwnd, UiTheme.CurrentTheme = "light" ? "" : "DarkMode_Explorer")
             this._edit.OnEvent("Change", this._OnComposerChange.Bind(this))
             this._edit.OnEvent("Focus", this._OnComposerFocus.Bind(this))
             this._edit.OnEvent("LoseFocus", this._OnComposerLoseFocus.Bind(this))
@@ -450,6 +604,7 @@ class AiChatPopup {
         this._sendBtn := g.Add("Text", Format("x{} y0 w{} h{} +0x200 +0x1 +0x80 Background{}",
             metrics["SendX"], metrics["SendW"], metrics["SendH"], UiTheme.GhostBg), Strings.T("发送"))
         this._sendBtn.OnEvent("Click", this._OnSendButton.Bind(this))
+        this._actionHandlers[this._sendBtn.Hwnd] := this._OnSendButton.Bind(this)
         this._RoundCtrl(this._sendBtn, metrics["SendW"], metrics["SendH"], Round(8 * scale))
         this._editFocused := false
         this._sendEnabled := false
@@ -467,8 +622,21 @@ class AiChatPopup {
         }
         if not this._msgOn {
             OnMessage(0x0100, this._keyHandler, 1)
+            OnMessage(0x0007, this._focusMsgHandler, 1)
+            OnMessage(0x0008, this._focusMsgHandler, 1)
             this._msgOn := true
         }
+        this._frameBorder := UiFrameBorder(g, this._winW, Max(1, this._winH), 0, UiTheme.Divider)
+        if not this._embedded {
+            loop 4 {
+                ringPart := g.Add("Text", Format("x0 y0 w1 h1 +E0x20 Background{}",
+                    UiTheme.TextPrimary), "")
+                ringPart.Visible := false
+                this._focusRing.Push(ringPart)
+            }
+        }
+        if this._embedded
+            this._frameBorder.SetVisible(false)
     }
 
     _AddButton(g, label, bg, fg, wCss, hCss, handler) {
@@ -477,6 +645,8 @@ class AiChatPopup {
         h := Round(hCss * this._scale)
         btn := g.Add("Text", Format("x0 y0 w{} h{} +0x200 +0x1 +0x80 Background{}", w, h, bg), label)
         btn.OnEvent("Click", handler)
+        if IsObject(this._actionHandlers)
+            this._actionHandlers[btn.Hwnd] := handler
         btn.Visible := false
         this._RoundCtrl(btn, w, h, Round(6 * this._scale))
         return btn
@@ -513,6 +683,7 @@ class AiChatPopup {
         if not IsObject(this._gui) or not this._shown
             return
         this._tasks.Cancel("ai.popup.resize")
+        this._tasks.Cancel("ai.popup.finishpaint")
         this._resizing := false
         scale := this._scale
         margin := Round(8 * scale)
@@ -551,8 +722,13 @@ class AiChatPopup {
             this._placedX := newX
             this._placedY := newY
             this._ApplyRegion()
-            if (changed or newX != oldX or newY != oldY or this._winH != oldH)
-                this._RepaintFrame(this._gui.Hwnd)
+            ; Even when the frame size did not change, the view may have shown
+            ; or moved action buttons and changed composer placeholders. Those
+            ; updates still need a full repaint or old button text can mix with
+            ; the new layout (for example a clipped paste-back label).
+            this._RepaintFrame(this._gui.Hwnd)
+            this._tasks.After("ai.popup.finishpaint", AiChatPopup.FinishPaintDelayMs,
+                this._RepaintAfterResize.Bind(this, this._gui.Hwnd))
             return
         }
 
@@ -608,12 +784,31 @@ class AiChatPopup {
         ; geometry; apply them once more at the final size.
         this._ApplyScrollBarState()
         this._ApplyScroll()
+        ; The last tween frame can run before the scrollbar/composer state settles.
+        ; Static buttons and the composer placeholder otherwise keep pixels from
+        ; an intermediate frame (for example a clipped paste-back label and a
+        ; ghost button label) until the window is repainted by something else.
+        this._RepaintFrame(this._gui.Hwnd)
+        ; Windows may still have a pending control invalidation from the last
+        ; WinMove/ShowWindow. Repaint once more after a brief settle delay so
+        ; the completed layout, not an intermediate frame, stays on screen.
+        this._tasks.After("ai.popup.finishpaint", AiChatPopup.FinishPaintDelayMs,
+            this._RepaintAfterResize.Bind(this, this._gui.Hwnd))
+    }
+
+    _RepaintAfterResize(hwnd) {
+        if IsObject(this._gui) and this._shown and this._gui.Hwnd = hwnd
+            this._RepaintFrame(hwnd)
     }
 
     _MotionControls() {
-        return [this._rich, this._composerBorder, this._composerPanel, this._composerChip, this._edit,
+        controls := [this._rich, this._composerBorder, this._composerPanel, this._composerChip, this._edit,
             this._placeholder, this._sendBtn, this._composerLimit, this._footerDivider,
             this._footHint, this._footNote]
+        if (not this._embedded and IsObject(this._frameBorder))
+            for ctrl in this._frameBorder.Controls
+                controls.Push(ctrl)
+        return controls
     }
 
     _CaptureMotion() {
@@ -656,10 +851,10 @@ class AiChatPopup {
 
     _ApplyRegionFor(hwnd, h) {
         radius := Round(UiTheme.Radius * this._scale)
-        try WinSetRegion("0-0 w" . this._winW . " h" . h . " r" . radius . "-" . radius, hwnd)
+        UiSurface.Round(hwnd, this._winW, h, radius)
     }
 
-    _ApplyLayout(forceTop) {
+    _ApplyLayout(forceTop, streaming := false) {
         scale := this._scale
         pad := this._layoutPad
         contentW := this._winW - pad * 2
@@ -691,25 +886,45 @@ class AiChatPopup {
             maxRichH := Min(maxRichH, Max(Round(20 * scale), maxAbove))
         }
 
-        ; Try the full content width first; only a transcript that needs to
-        ; scroll reserves the scrollbar gutter. The control always stays at the
-        ; full width and the scrollbar state is finalized after the window is
-        ; shown, so a late scrollbar cannot permanently squeeze the text.
-        plan := this._BuildContent(contentW)
+        ; Normal views try the full content width first. Embedded launcher
+        ; chats lock the transcript height and the scrollbar gutter for the
+        ; whole conversation, so busy/streaming/ready text never changes the
+        ; window rectangle; the host fades the fixed frame in once.
+        fixedEmbedded := this._embedded
+        plan := this._BuildContent(fixedEmbedded ? textW : contentW)
         contentH := plan["Height"]
         overflow := contentH > maxRichH
-        if overflow {
+        if (not fixedEmbedded and (overflow or streaming)) {
             plan := this._BuildContent(textW)
             contentH := plan["Height"]
+            overflow := contentH > maxRichH
         }
-        richH := Min(contentH, maxRichH)
-        richH := Max(richH, Round(20 * scale))
+        if fixedEmbedded {
+            if (this._embeddedBoxRichH <= 0)
+                this._embeddedBoxRichH := Min(maxRichH,
+                    Max(Round(AiChatPopup.EmbeddedRichH * scale), Round(20 * scale)))
+            richH := this._embeddedBoxRichH
+            this._streamingTextW := textW
+            this._streamingRichH := richH
+            overflow := true
+        } else if streaming {
+            if (this._streamingRichH <= 0)
+                this._streamingRichH := Min(maxRichH, Max(contentH, Round(AiChatPopup.StreamMinRichH * scale)))
+            richH := Max(this._streamingRichH, Round(20 * scale))
+            this._streamingTextW := textW
+            overflow := true
+        } else {
+            richH := Min(contentH, maxRichH)
+            richH := Max(richH, Round(20 * scale))
+        }
         richW := contentW
         composerY := richY + richH + composerGap
         this._composerY := composerY
         footerDivY := composerY + composerH + footerGap
         footerRowY := footerDivY + 1
         this._winH := footerRowY + footerH + bottomPad
+        if IsObject(this._frameBorder)
+            this._frameBorder.Resize(this._winW, this._winH)
 
         this._RefreshChrome()
         this._LayoutHeader(row1Y, row1H)
@@ -726,6 +941,7 @@ class AiChatPopup {
         target := overflow ? (forceTop ? 0 : plan["Target"]) : 0
         this._overflow := overflow
         this._pendingScroll := Max(0, target)
+        this._UpdateActionFocusRing()
     }
 
     ; ShowScrollBar is ignored while the parent window is still hidden, and
@@ -768,6 +984,7 @@ class AiChatPopup {
         this._badge.Visible := view["Round"] > 0
         this._toggle.Visible := this._sourceCollapsible
         this._toggle.Value := this._sourceCollapsed ? Strings.T("展开原文") : Strings.T("收起原文")
+        this._UpdateWebButton()
 
         blocks := view["Blocks"]
         hasFinal := false
@@ -781,10 +998,26 @@ class AiChatPopup {
         retryVisible := (status = "error") and IsObject(this._onRegenerate)
         regenVisible := (status = "ready") and hasFinal and IsObject(this._onRegenerate)
         copyVisible := hasFinal
+        applyVisible := hasFinal and not this._embedded and IsObject(this._onApply)
+        stopVisible := (status = "busy") and IsObject(this._onCancel)
+        this._applyVisible := applyVisible
+        this._stopBtn.Visible := stopVisible
         this._retryBtn.Visible := retryVisible
         this._regenBtn.Visible := regenVisible
+        this._applyBtn.Visible := applyVisible
         this._copyLatestBtn.Visible := copyVisible
-        this._copyAllBtn.Visible := copyVisible
+        this._copyLatestBtn.Value := this._AnswerCopyChoices().Length > 1
+            ? Strings.T("复制回答") . "…" : Strings.T("复制回答")
+        copyAllVisible := copyVisible
+        if applyVisible {
+            gap := Round(AiChatPopup.ButtonGap * this._scale)
+            needed := Round((AiChatPopup.RegenW + AiChatPopup.ApplyW
+                + AiChatPopup.CopyLatestW + AiChatPopup.CopyAllW) * this._scale)
+                + gap * 4 + this._layoutPad * 2
+            if (this._winW < needed)
+                copyAllVisible := false
+        }
+        this._copyAllBtn.Visible := copyAllVisible
         this._UpdateFooterText()
         this._UpdateComposer()
     }
@@ -807,6 +1040,14 @@ class AiChatPopup {
         if toggleVisible
             this._MoveCtrl(this._toggle, toggleX, row1Y + (row1H - toggleH) // 2, toggleW, toggleH)
         rightEdge := toggleVisible ? toggleX - gap : closeX - gap
+        webW := Round(AiChatPopup.WebW * scale)
+        webH := Round(AiChatPopup.ButtonH * scale)
+        webVisible := this._webBtn.Visible
+        webX := rightEdge - webW
+        if webVisible {
+            this._MoveCtrl(this._webBtn, webX, row1Y + (row1H - webH) // 2, webW, webH)
+            rightEdge := webX - gap
+        }
         badgeW := Round(AiChatPopup.BadgeW * scale)
         badgeH := Round(AiChatPopup.BadgeH * scale)
         badgeVisible := this._badge.Visible
@@ -826,12 +1067,20 @@ class AiChatPopup {
         scale := this._scale
         pad := this._layoutPad
         gap := Round(AiChatPopup.ButtonGap * scale)
-        if this._retryBtn.Visible {
-            w := Round(AiChatPopup.RetryW * scale)
-            this._MoveCtrl(this._retryBtn, pad, row2Y, w, row2H)
+        leftW := 0
+        if this._stopBtn.Visible {
+            leftW := AiChatPopup.StopW
+            this._MoveCtrl(this._stopBtn, pad, row2Y, Round(leftW * scale), row2H)
+        } else if this._retryBtn.Visible {
+            leftW := AiChatPopup.RetryW
+            this._MoveCtrl(this._retryBtn, pad, row2Y, Round(leftW * scale), row2H)
         } else if this._regenBtn.Visible {
-            w := Round(AiChatPopup.RegenW * scale)
-            this._MoveCtrl(this._regenBtn, pad, row2Y, w, row2H)
+            leftW := AiChatPopup.RegenW
+            this._MoveCtrl(this._regenBtn, pad, row2Y, Round(leftW * scale), row2H)
+        }
+        if this._applyBtn.Visible {
+            applyX := pad + (leftW > 0 ? Round(leftW * scale) + gap : 0)
+            this._MoveCtrl(this._applyBtn, applyX, row2Y, Round(AiChatPopup.ApplyW * scale), row2H)
         }
         copyAllW := Round(AiChatPopup.CopyAllW * scale)
         copyAllX := this._winW - pad - copyAllW
@@ -926,6 +1175,27 @@ class AiChatPopup {
         this._MoveCtrl(this._footNote, noteX, rowY, noteW, rowH)
     }
 
+    _UpdateWebButton() {
+        if not IsObject(this._webBtn)
+            return
+        this._webBtn.Visible := this._webAvailable
+        if not this._webAvailable
+            return
+        this._webBtn.Value := this._webEnabled ? Strings.T("联网：开") : Strings.T("联网：关")
+        try this._webBtn.Opt("c" . (this._webEnabled ? UiTheme.AiAccent : UiTheme.GhostText))
+    }
+
+    _ToggleWebSearch(*) {
+        if not this._webAvailable or not IsObject(this._view)
+            return
+        if (this._view["Status"] = "busy")
+            return
+        this._webEnabled := not this._webEnabled
+        this._UpdateWebButton()
+        if IsObject(this._onWebSearch)
+            try this._onWebSearch.Call(this._webEnabled)
+    }
+
     _UpdateFooterText() {
         view := this._view
         if not IsObject(view) or not IsObject(this._footHint)
@@ -935,17 +1205,23 @@ class AiChatPopup {
         if this._CanFocusComposer() and not this._editFocused
             focusHint := Strings.T("Ctrl+Enter 输入") . " · "
         if (status = "busy") {
-            base := RTrim(Strings.T("正在生成..."), ".")
-            dots := ""
-            loop (1 + Mod(this._busyStep, 3))
-                dots .= "."
             esc := IsObject(this._onCancel) ? Strings.T("Esc 取消") : Strings.T("Esc 关闭")
-            this._footHint.Value := base . dots . " · " . focusHint . esc
+            phase := view.Has("WebPhase") ? view["WebPhase"] : ""
+            if (phase = "search" or phase = "read") {
+                phaseText := (phase = "search") ? Strings.T("正在搜索…") : Strings.T("正在读取网页…")
+                this._footHint.Value := phaseText . " · " . focusHint . esc
+            } else {
+                base := RTrim(Strings.T("正在生成..."), ".")
+                dots := ""
+                loop (1 + Mod(this._busyStep, 3))
+                    dots .= "."
+                this._footHint.Value := base . dots . " · " . focusHint . esc
+            }
         } else if this._ComposerAllowed() {
             if this._editFocused
                 this._footHint.Value := Strings.T("Enter 发送 · Shift+Enter 换行 · Esc 关闭")
             else
-                this._footHint.Value := focusHint . Strings.T("Esc 关闭")
+                this._footHint.Value := focusHint . (this._applyVisible ? Strings.T("Ctrl+Shift+Enter 粘贴到原窗口") . " · " : "") . Strings.T("Esc 关闭")
         } else {
             this._footHint.Value := Strings.T("Esc 关闭")
         }
@@ -990,6 +1266,15 @@ class AiChatPopup {
             this._hotkeys.TempUnbind("$^Enter")
             this._focusBound := false
         }
+        if this._applyVisible and not this._embedded and IsObject(this._onApply) {
+            if not this._applyBound {
+                this._hotkeys.TempBind("$^+Enter", this._InvokeApply.Bind(this))
+                this._applyBound := true
+            }
+        } else if this._applyBound {
+            this._hotkeys.TempUnbind("$^+Enter")
+            this._applyBound := false
+        }
     }
 
     _UnbindKeys() {
@@ -1001,37 +1286,169 @@ class AiChatPopup {
             this._hotkeys.TempUnbind("$^Enter")
             this._focusBound := false
         }
+        if this._applyBound {
+            this._hotkeys.TempUnbind("$^+Enter")
+            this._applyBound := false
+        }
+    }
+
+    _OnStopButton(*) {
+        this._StopGeneration(true)
+    }
+
+    _StopGeneration(markClick := false) {
+        if not IsObject(this._view) or this._view["Status"] != "busy" or not IsObject(this._onCancel)
+            return false
+        if not this._embedded
+            this._PinPosition()
+        if markClick
+            this._lastStopTick := A_TickCount
+        handler := this._onCancel
+        try handler.Call()
+        return true
     }
 
     _OnEsc(*) {
         if not IsObject(this._view)
             return
         if (this._view["Status"] = "busy" and IsObject(this._onCancel)) {
-            if not this._embedded
-                this._PinPosition()
-            handler := this._onCancel
-            try handler.Call()
+            this._StopGeneration(false)
             return
         }
         this._Dismiss(true)
     }
 
     _OnKeyDown(wParam, lParam, msg, hwnd) {
-        if not IsObject(this._edit) or hwnd != this._edit.Hwnd
+        if not IsObject(this._edit)
             return
-        if UiText.IsComposing(hwnd)
-            return
-        if (wParam = 0x1B) {
-            this._tasks.Once(this._OnEsc.Bind(this))
-            return 0
-        }
-        if (wParam = 0x0D) {
-            if GetKeyState("Shift", "P")
+        if hwnd = this._edit.Hwnd {
+            if UiText.IsComposing(hwnd)
                 return
-            ; Defer the work out of the OnMessage callback thread.
-            this._tasks.Once(this._SubmitComposer.Bind(this))
-            return 0
+            if (wParam = 0x09 and not this._embedded
+                and not GetKeyState("Ctrl", "P") and not GetKeyState("Alt", "P")) {
+                if this._MoveActionFocus(GetKeyState("Shift", "P") ? -1 : 1, hwnd)
+                    return 0
+            }
+            if (wParam = 0x1B) {
+                this._tasks.Once(this._OnEsc.Bind(this))
+                return 0
+            }
+            if (wParam = 0x0D) {
+                if GetKeyState("Shift", "P")
+                    return
+                ; Defer the work out of the OnMessage callback thread.
+                this._tasks.Once(this._SubmitComposer.Bind(this))
+                return 0
+            }
+            return
         }
+        if IsObject(this._actionHandlers) and this._actionHandlers.Has(hwnd) {
+            if (wParam = 0x09 and not this._embedded
+                and not GetKeyState("Ctrl", "P") and not GetKeyState("Alt", "P")) {
+                if this._MoveActionFocus(GetKeyState("Shift", "P") ? -1 : 1, hwnd)
+                    return 0
+                return
+            }
+            if ((wParam = 0x0D or wParam = 0x20) and (lParam & 0x40000000) = 0) {
+                this._actionHandlers[hwnd].Call()
+                return 0
+            }
+        }
+    }
+
+    _ActionControls() {
+        return [this._toggle, this._webBtn, this._stopBtn, this._retryBtn, this._regenBtn,
+            this._applyBtn, this._copyLatestBtn, this._copyAllBtn, this._sendBtn, this._closeBtn]
+    }
+
+    _OnActionFocusMessage(wParam, lParam, msg, hwnd) {
+        if not IsObject(this._actionHandlers) or not this._actionHandlers.Has(hwnd)
+            return ""
+        if (msg = 0x0007) {
+            this._actionFocus := ""
+            for ctrl in this._ActionControls() {
+                if IsObject(ctrl) and ctrl.Hwnd = hwnd {
+                    this._actionFocus := ctrl
+                    break
+                }
+            }
+            this._UpdateActionFocusRing()
+        } else if (msg = 0x0008) {
+            if IsObject(this._actionFocus) and this._actionFocus.Hwnd = hwnd {
+                this._actionFocus := ""
+                this._UpdateActionFocusRing()
+            }
+        }
+        return ""
+    }
+
+    _ActionTabRing() {
+        ring := []
+        if not this._embedded and IsObject(this._edit) and this._edit.Visible
+            ring.Push(this._edit)
+        for ctrl in this._ActionControls() {
+            if not IsObject(ctrl) or not ctrl.Visible or not ctrl.Enabled
+                continue
+            if (ctrl.Hwnd = this._sendBtn.Hwnd and not this._sendEnabled)
+                continue
+            ring.Push(ctrl)
+        }
+        return ring
+    }
+
+    _MoveActionFocus(step, fromHwnd) {
+        ring := this._ActionTabRing()
+        if (ring.Length < 2)
+            return false
+        currentIndex := 0
+        for index, ctrl in ring {
+            if ctrl.Hwnd = fromHwnd {
+                currentIndex := index
+                break
+            }
+        }
+        if not currentIndex
+            return false
+        nextIndex := currentIndex + step
+        if (nextIndex < 1)
+            nextIndex := ring.Length
+        else if (nextIndex > ring.Length)
+            nextIndex := 1
+        nextCtrl := ring[nextIndex]
+        try nextCtrl.Focus()
+        if (nextCtrl.Hwnd = this._edit.Hwnd)
+            this._actionFocus := ""
+        else
+            this._actionFocus := nextCtrl
+        this._UpdateActionFocusRing()
+        return true
+    }
+
+    _UpdateActionFocusRing() {
+        if not IsObject(this._focusRing) or this._focusRing.Length < 4
+            return
+        btn := this._actionFocus
+        visible := false
+        if IsObject(btn) {
+            try visible := btn.Visible
+            catch
+                visible := false
+        }
+        if not visible {
+            for ringPart in this._focusRing
+                try ringPart.Visible := false
+            return
+        }
+        try btn.GetPos(&x, &y, &w, &h)
+        catch
+            return
+        t := Max(1, Round(2 * this._scale))
+        this._focusRing[1].Move(x - t, y - t, w + 2 * t, t)
+        this._focusRing[2].Move(x - t, y + h, w + 2 * t, t)
+        this._focusRing[3].Move(x - t, y - t, t, h + 2 * t)
+        this._focusRing[4].Move(x + w, y - t, t, h + 2 * t)
+        for ringPart in this._focusRing
+            ringPart.Visible := true
     }
 
     _CanFocusComposer() {
@@ -1128,14 +1545,9 @@ class AiChatPopup {
         if not IsObject(this._view) or not IsObject(this._edit)
             return
         if (this._view["Status"] = "busy") {
-            if not IsObject(this._onCancel)
-                return
-            this._PinPosition()
             ; Ignore the second click of a double-click after the button turns
             ; back into Send, so cancelling cannot immediately submit a draft.
-            this._lastStopTick := A_TickCount
-            handler := this._onCancel
-            try handler.Call()
+            this._StopGeneration(true)
             return
         }
         if (A_TickCount - this._lastStopTick < 350)
@@ -1187,7 +1599,7 @@ class AiChatPopup {
             this._sendEnabled := enabled
             if enabled {
                 this._sendBtn.Opt("+Background" . UiTheme.Accent)
-                this._sendBtn.Opt("cFFFFFF")
+            this._sendBtn.Opt("c" . UiTheme.OnAccent)
             } else {
                 this._sendBtn.Opt("+Background" . UiTheme.GhostBg)
                 this._sendBtn.Opt("c" . UiTheme.TextMuted)
@@ -1230,6 +1642,13 @@ class AiChatPopup {
         }
     }
 
+    _InvokeApply(*) {
+        if not this._applyVisible or not IsObject(this._onApply)
+            return
+        this._PinPosition()
+        this._onApply.Call()
+    }
+
     _ToggleSource(*) {
         if not this._sourceCollapsible
             return
@@ -1251,17 +1670,71 @@ class AiChatPopup {
         this._ApplyScroll()
     }
 
-    _CopyLatest(*) {
-        if not IsObject(this._view)
-            return
-        body := ""
+    _AnswerCopyChoices() {
+        choices := []
+        if not IsObject(this._view) or not this._view.Has("Blocks")
+            return choices
+        ordinal := 0
         for block in this._view["Blocks"] {
-            if (block["Kind"] = "ai" and not (block.Has("Pending") and block["Pending"]))
-                body := block["Text"]
+            if not (block.Has("Kind") and block["Kind"] = "ai")
+                continue
+            if (block.Has("Pending") and block["Pending"])
+                continue
+            if not block.Has("Text")
+                continue
+            body := "" . block["Text"]
+            if (Trim(body) = "")
+                continue
+            ordinal += 1
+            roundNumber := ordinal
+            if (block.Has("Round") and block["Round"] != "")
+                roundNumber := block["Round"]
+            choices.Push(Map("Ordinal", ordinal, "Round", roundNumber, "Text", body))
         }
-        if (body = "")
+        return choices
+    }
+
+    _AnswerCopyLabel(choice, ordinal) {
+        preview := Trim(RegExReplace(choice["Text"], "\s+", " "))
+        if (StrLen(preview) > 32)
+            preview := SubStr(preview, 1, 32) . "…"
+        preview := StrReplace(preview, "&", "&&")
+        label := ordinal . ". " . Format(Strings.T("第 {} 轮"), choice["Round"])
+        if (preview != "")
+            label .= " · " . preview
+        return label
+    }
+
+    _CopyLatest(*) {
+        choices := this._AnswerCopyChoices()
+        if (choices.Length = 0)
             return
-        A_Clipboard := body
+        if (choices.Length = 1) {
+            this._CopyAnswerText(choices[1]["Text"])
+            return
+        }
+        popupMenu := Menu()
+        index := 0
+        for choice in choices {
+            index += 1
+            popupMenu.Add(this._AnswerCopyLabel(choice, index),
+                this._CopyAnswerAt.Bind(this, index))
+        }
+        this._copyLatestBtn.GetPos(&buttonX, &buttonY, &buttonW, &buttonH)
+        popupMenu.Show(buttonX, buttonY + buttonH)
+    }
+
+    _CopyAnswerAt(index, *) {
+        choices := this._AnswerCopyChoices()
+        if (index < 1 or index > choices.Length)
+            return
+        this._CopyAnswerText(choices[index]["Text"])
+    }
+
+    _CopyAnswerText(text) {
+        if (text = "")
+            return
+        A_Clipboard := text
         this._FlashCopy(this._copyLatestBtn)
     }
 
@@ -1297,13 +1770,29 @@ class AiChatPopup {
     }
 
     _FlashCopy(btn) {
+        if not IsObject(btn)
+            return
         this._tasks.Cancel("ai.popup.copy")
-        btn.Opt("c" . UiTheme.Accent)
-        this._tasks.After("ai.popup.copy", 800, (*) => this._ResetCopyColor(btn))
+        if IsObject(this._copyFlashBtn)
+            this._ResetCopyFeedback(this._copyFlashBtn)
+        this._copyFlashBtn := btn
+        btn.Value := Strings.T("已复制")
+        btn.Opt("c" . UiTheme.AiAccent)
+        this._tasks.After("ai.popup.copy", 800, (*) => this._ResetCopyFeedback(btn))
     }
 
-    _ResetCopyColor(btn) {
-        try btn.Opt("c" . UiTheme.GhostText)
+    _ResetCopyFeedback(btn) {
+        try {
+            if IsObject(this._copyLatestBtn) and btn.Hwnd = this._copyLatestBtn.Hwnd {
+                btn.Value := this._AnswerCopyChoices().Length > 1
+                    ? Strings.T("复制回答") . "…" : Strings.T("复制回答")
+            } else if IsObject(this._copyAllBtn) and btn.Hwnd = this._copyAllBtn.Hwnd {
+                btn.Value := Strings.T("复制全部")
+            }
+            btn.Opt("c" . UiTheme.GhostText)
+        }
+        if IsObject(this._copyFlashBtn) and this._copyFlashBtn.Hwnd = btn.Hwnd
+            this._copyFlashBtn := ""
     }
 
     _SourceText(view) {
@@ -1384,6 +1873,7 @@ class AiChatPopup {
         dpi := this._dpi
         view := this._view
         blocks := view["Blocks"]
+        streaming := view.Has("Streaming") and view["Streaming"]
 
         this._measureHdc := DllCall("gdi32\CreateCompatibleDC", "Ptr", 0, "Ptr")
         fontH := -Round(10 * dpi / 72)
@@ -1417,9 +1907,16 @@ class AiChatPopup {
         }
 
         rtf := "{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Microsoft YaHei;}{\f1\fmodern\fcharset0 Consolas;}}"
-        rtf .= "{\colortbl;\red238\green240\blue243;\red198\green198\blue198;\red166\green166\blue166;"
-        rtf .= "\red143\green193\blue240;\red158\green197\blue236;\red229\green115\blue115;\red31\green31\blue31;"
-        rtf .= "\red49\green58\blue69;\red62\green62\blue62;}"
+        rtf .= "{\colortbl;"
+        rtf .= AiChatPopup._RtfColor(UiTheme.AiText) . ";"
+        rtf .= AiChatPopup._RtfColor(UiTheme.AiSourceText) . ";"
+        rtf .= AiChatPopup._RtfColor(UiTheme.TextMuted) . ";"
+        rtf .= AiChatPopup._RtfColor(UiTheme.AiAccent) . ";"
+        rtf .= AiChatPopup._RtfColor(UiTheme.AiCode) . ";"
+        rtf .= AiChatPopup._RtfColor(UiTheme.TextError) . ";"
+        rtf .= AiChatPopup._RtfColor(UiTheme.AiCodeBg) . ";"
+        rtf .= AiChatPopup._RtfColor(UiTheme.AiTableHeaderBg) . ";"
+        rtf .= AiChatPopup._RtfColor(UiTheme.AiTableBorder) . ";}"
         rtf .= "\viewkind4\uc1\f0\fs20\cf1 "
 
         totalTw := 0
@@ -1444,9 +1941,16 @@ class AiChatPopup {
                 pending := block.Has("Pending") and block["Pending"]
                 rtf .= this._LabelAi(roundLabel)
                 if pending {
-                    lines := [Strings.T("正在生成...")]
-                    rtf .= this._BodyPara("ql", "3", lines, true)
-                    totalTw += 300 + lines.Length * 315 + 180
+                    partial := block.Has("Text") ? block["Text"] : ""
+                    if (Trim(partial) != "") {
+                        lines := this._WrapText(partial, Max(1, textWidthPx - Round(4 * scale)))
+                        rtf .= this._BodyPara("ql", "1", lines, false)
+                        totalTw += 300 + lines.Length * 315 + 180
+                    } else {
+                        lines := [Strings.T("正在生成...")]
+                        rtf .= this._BodyPara("ql", "3", lines, true)
+                        totalTw += 300 + lines.Length * 315 + 180
+                    }
                 } else {
                     markdown := MarkdownRtf.Render(block["Text"],
                         Max(1, textWidthPx - Round(4 * scale)), measureMarkdown, dpi)
@@ -1473,8 +1977,37 @@ class AiChatPopup {
                 rtf .= this._LabelError()
                 rtf .= this._BodyPara("ql", "1", lines, false)
                 totalTw += 300 + lines.Length * 315 + 180
+            } else if (kind = "sources") {
+                lines := []
+                sourceNo := 0
+                for sourceItem in block["Items"] {
+                    if not IsObject(sourceItem)
+                        continue
+                    url := Trim("" . (sourceItem.Has("Url") ? sourceItem["Url"] : ""))
+                    if (url = "")
+                        continue
+                    sourceNo += 1
+                    title := Trim("" . (sourceItem.Has("Title") ? sourceItem["Title"] : ""))
+                    if (title = "" or title = url)
+                        lines.Push(sourceNo . ". " . url)
+                    else {
+                        lines.Push(sourceNo . ". " . title)
+                        lines.Push("   " . url)
+                    }
+                }
+                if (lines.Length > 0) {
+                    rtf .= this._LabelSources()
+                    wrappedSources := []
+                    for line in lines
+                        for wrappedLine in this._WrapText(line, Max(1, textWidthPx - Round(4 * scale)))
+                            wrappedSources.Push(wrappedLine)
+                    rtf .= this._BodyPara("ql", "3", wrappedSources, false)
+                    totalTw += 300 + wrappedSources.Length * 315 + 180
+                }
             }
         }
+        if streaming
+            targetTw := totalTw
         rtf .= "}"
 
         DllCall("gdi32\SelectObject", "Ptr", this._measureHdc, "Ptr", oldFont, "Ptr")
@@ -1494,6 +2027,10 @@ class AiChatPopup {
 
     _LabelSource() {
         return "\pard\ql\sa30\sl-270\fs18\cf3 {\b " . AiChatPopup.EscapeRtf(Strings.T("原文")) . "}\par "
+    }
+
+    static _RtfColor(hex) {
+        return "\red" . Integer("0x" . SubStr(hex, 1, 2)) . "\green" . Integer("0x" . SubStr(hex, 3, 2)) . "\blue" . Integer("0x" . SubStr(hex, 5, 2))
     }
 
     _LabelAi(roundLabel) {
@@ -1523,6 +2060,10 @@ class AiChatPopup {
 
     _LabelError() {
         return "\pard\ql\sa30\sl-270\fs18 {\b\cf6 " . AiChatPopup.EscapeRtf(Strings.T("错误")) . "}\par "
+    }
+
+    _LabelSources() {
+        return "\pard\ql\sa30\sl-270\fs18\cf3 {\b " . AiChatPopup.EscapeRtf(Strings.T("来源")) . "}\par "
     }
 
     _BodyPara(align, color, lines, italic) {
@@ -1733,8 +2274,8 @@ class AiChatPopup {
     }
 
     _EmbeddedControls() {
-        return [this._chip, this._title, this._badge, this._toggle, this._closeBtn,
-            this._retryBtn, this._regenBtn, this._copyLatestBtn, this._copyAllBtn,
+        return [this._chip, this._title, this._badge, this._toggle, this._webBtn, this._closeBtn, this._stopBtn,
+            this._retryBtn, this._regenBtn, this._applyBtn, this._copyLatestBtn, this._copyAllBtn,
             this._headerDivider, this._footerDivider, this._rich, this._composerBorder,
             this._composerPanel, this._composerChip, this._edit, this._placeholder, this._composerLimit,
             this._sendBtn, this._footHint, this._footNote]
@@ -1745,14 +2286,22 @@ class AiChatPopup {
             return
         if this._msgOn {
             OnMessage(0x0100, this._keyHandler, 0)
+            OnMessage(0x0007, this._focusMsgHandler, 0)
+            OnMessage(0x0008, this._focusMsgHandler, 0)
             this._msgOn := false
         }
         this._tasks.Cancel("ai.popup.tick")
         this._tasks.Cancel("ai.popup.copy")
+        this._copyFlashBtn := ""
         this._tasks.Cancel("ai.popup.fade")
         this._tasks.Cancel("ai.popup.resize")
+        this._tasks.Cancel("ai.popup.finishpaint")
         this._resizing := false
         this._motionFrom := ""
+        this._streamingActive := false
+        this._streamingRichH := 0
+        this._streamingTextW := 0
+        this._streamingText := ""
         this._UnbindKeys()
         handler := ""
         if (userInitiated and IsObject(this._onDismiss))
@@ -1779,11 +2328,17 @@ class AiChatPopup {
         this._title := ""
         this._badge := ""
         this._toggle := ""
+        this._webBtn := ""
         this._closeBtn := ""
+        this._stopBtn := ""
         this._retryBtn := ""
         this._regenBtn := ""
+        this._applyBtn := ""
         this._copyLatestBtn := ""
         this._copyAllBtn := ""
+        this._actionFocus := ""
+        this._actionHandlers := ""
+        this._focusRing := []
         this._composerBorder := ""
         this._composerPanel := ""
         this._composerChip := ""
@@ -1791,6 +2346,7 @@ class AiChatPopup {
         this._placeholder := ""
         this._sendBtn := ""
         this._composerLimit := ""
+        this._frameBorder := ""
         this._headerDivider := ""
         this._footerDivider := ""
         this._footHint := ""
@@ -1801,6 +2357,9 @@ class AiChatPopup {
         this._editFocused := false
         this._sendEnabled := false
         this._flatComposer := false
+        this._applyVisible := false
+        this._webAvailable := false
+        this._webEnabled := false
         if this._embedded {
             this._embedded := false
             this._embeddedHost := ""

@@ -21,6 +21,7 @@ class UiTheme {
     static Bg := "282828"
     static Hover := "3D4A59"
     static Accent := "4A90D9"
+    static OnAccent := "0A1929"
     static Divider := "3E3E3E"
     static CardBorder := "3A3A3A"
     static Thumb := "5A5A5A"
@@ -40,6 +41,10 @@ class UiTheme {
     static AiAccentSoft := "9EC5EC"
     static AiText := "EEF0F3"
     static AiSourceText := "C6C6C6"
+    static AiCode := "9EC5EC"
+    static AiCodeBg := "1F1F1F"
+    static AiTableHeaderBg := "313A45"
+    static AiTableBorder := "3E3E3E"
 
     ; Logical (96 DPI) metrics; callers scale by A_ScreenDPI/96.
     static Radius := 8
@@ -50,7 +55,6 @@ class UiTheme {
     static FadeInMs := 120
     static FadeOutMs := 90
     static MotionStepMs := 16
-    static MorphMs := 260
 
     static Apply(theme) {
         light := (theme = "light")
@@ -59,6 +63,7 @@ class UiTheme {
             UiTheme.Bg := "F3F3F3"
             UiTheme.Hover := "DCEBFA"
             UiTheme.Accent := "0067C0"
+            UiTheme.OnAccent := "FFFFFF"
             UiTheme.Divider := "DADADA"
             UiTheme.CardBorder := "D0D0D0"
             UiTheme.Thumb := "A0A0A0"
@@ -78,10 +83,15 @@ class UiTheme {
             UiTheme.AiAccentSoft := "D6E7F8"
             UiTheme.AiText := "1A1A1A"
             UiTheme.AiSourceText := "555555"
+            UiTheme.AiCode := "0B4F7A"
+            UiTheme.AiCodeBg := "E8EEF5"
+            UiTheme.AiTableHeaderBg := "DCEBFA"
+            UiTheme.AiTableBorder := "C8CDD3"
         } else {
             UiTheme.Bg := "282828"
             UiTheme.Hover := "3D4A59"
             UiTheme.Accent := "4A90D9"
+            UiTheme.OnAccent := "0A1929"
             UiTheme.Divider := "3E3E3E"
             UiTheme.CardBorder := "3A3A3A"
             UiTheme.Thumb := "5A5A5A"
@@ -101,6 +111,10 @@ class UiTheme {
             UiTheme.AiAccentSoft := "9EC5EC"
             UiTheme.AiText := "EEF0F3"
             UiTheme.AiSourceText := "C6C6C6"
+            UiTheme.AiCode := "9EC5EC"
+            UiTheme.AiCodeBg := "1F1F1F"
+            UiTheme.AiTableHeaderBg := "313A45"
+            UiTheme.AiTableBorder := "3E3E3E"
         }
     }
 }
@@ -127,21 +141,6 @@ class UiSurface {
         }
     }
 
-    ; Reveal a window by moving only its visible top inside the final window
-    ; rect. Keeping the window itself at its final geometry avoids moving and
-    ; repainting every native child on each frame.
-    static ClipTop(hwnd, width, height, top, radius) {
-        top := Max(0, Min(height - 1, top))
-        hRgn := DllCall("gdi32\CreateRoundRectRgn", "Int", 0, "Int", top,
-            "Int", width + 1, "Int", height + 1, "Int", radius * 2, "Int", radius * 2, "Ptr")
-        if not hRgn
-            return false
-        if DllCall("user32\SetWindowRgn", "Ptr", hwnd, "Ptr", hRgn, "Int", 1)
-            return true
-        try DllCall("gdi32\DeleteObject", "Ptr", hRgn)
-        return false
-    }
-
     static ClearRegion(hwnd) {
         try DllCall("user32\SetWindowRgn", "Ptr", hwnd, "Ptr", 0, "Int", 1)
     }
@@ -152,5 +151,45 @@ class UiSurface {
         if RegExMatch(A_OSVersion, "^10\.0\.(\d+)", &m)
             return Integer(m[1]) >= 22000
         return false
+    }
+}
+
+; One-pixel themed edge shared by the floating surfaces. The four thin Static
+; controls sit above the content and are transparent to the mouse so the
+; launcher, action menu, translation/result windows and AI chat all show the
+; same visible border in dark and light themes.
+class UiFrameBorder {
+    Controls := []
+    Thickness := 1
+    Color := ""
+
+    __New(gui, width, height, thickness := 0, color := "") {
+        if (thickness <= 0)
+            thickness := Max(1, Round(A_ScreenDPI / 96))
+        if (color = "")
+            color := UiTheme.Divider
+        this.Thickness := thickness
+        this.Color := color
+        this.Top := gui.Add("Text", Format("x0 y0 w{} h{} +E0x20 Background{}",
+            width, thickness, color), "")
+        this.Bottom := gui.Add("Text", Format("x0 y{} w{} h{} +E0x20 Background{}",
+            height - thickness, width, thickness, color), "")
+        this.Left := gui.Add("Text", Format("x0 y0 w{} h{} +E0x20 Background{}",
+            thickness, height, color), "")
+        this.Right := gui.Add("Text", Format("x{} y0 w{} h{} +E0x20 Background{}",
+            width - thickness, thickness, height, color), "")
+        this.Controls := [this.Top, this.Bottom, this.Left, this.Right]
+    }
+
+    Resize(width, height) {
+        this.Top.Move(, , width, this.Thickness)
+        this.Bottom.Move(, height - this.Thickness, width, this.Thickness)
+        this.Left.Move(, , this.Thickness, height)
+        this.Right.Move(width - this.Thickness, , this.Thickness, height)
+    }
+
+    SetVisible(visible) {
+        for ctrl in this.Controls
+            try ctrl.Visible := visible
     }
 }

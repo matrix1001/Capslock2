@@ -85,6 +85,7 @@ class TrayUi {
 
         A_TrayMenu.Add(Strings.T("设置..."), (*) => this._Run("settings"))
         A_TrayMenu.Add(Strings.T("Caps 启动器..."), (*) => this._Run("launcher"))
+        A_TrayMenu.Add(Strings.T("截图..."), (*) => this._Run("screenshot"))
         A_TrayMenu.Add(Strings.T("恢复启动器居中"), (*) => this._Run("resetLauncherPosition"))
         this._BuildManagedMenu()
         A_TrayMenu.Add(this._managedTopLabel, this._managedMenu)

@@ -46,6 +46,8 @@ class SettingsModel {
             "Model", this._config.Get("AI", "Model"),
             "ApiKey", this._config.Get("AI", "ApiKey"),
             "Timeout", this._config.Get("AI", "Timeout"),
+            "Stream", this._config.Get("AI", "Stream"),
+            "WebSearch", this._config.Get("AI", "WebSearch"),
             "MaxInputChars", this._config.Get("AI", "MaxInputChars"),
             "MaxTokens", this._config.Get("AI", "MaxTokens"),
             "MaxTurns", this._config.Get("AI", "MaxTurns"),
@@ -138,7 +140,7 @@ class SettingsModel {
     }
 
     ApplyAi(values, rows) {
-        for key in ["Enabled", "BaseUrl", "Model", "ApiKey", "Timeout", "MaxInputChars", "MaxTokens", "MaxTurns", "CacheSize"]
+        for key in ["Enabled", "BaseUrl", "Model", "ApiKey", "Timeout", "Stream", "WebSearch", "MaxInputChars", "MaxTokens", "MaxTurns", "CacheSize"]
             this._config.Set("AI", key, values[key])
         ; Remove then re-add: Map assignment keeps the old slot, so the menu
         ; order would not follow the list otherwise.

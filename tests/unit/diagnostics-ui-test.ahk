@@ -51,6 +51,20 @@ TestMain() {
     Assert.Contains(text, "SSHD  [运行中]  PID 1", "managed line")
     Assert.Contains(text, "careful", "warning line")
     Assert.Contains(text, "（本次运行无）", "empty errors")
+    Assert.Contains(text, "最近一次 AI 失败（本次运行）", "AI failure section heading")
+    Assert.Contains(text, "（本次运行无）", "no AI failure yet")
+    aiFailureSnapshot := snapshot.Clone()
+    aiFailureSnapshot["LastAiFailure"] := Map(
+        "Time", "10:20:30", "Action", "AI 小助手", "Model", "deepseek-flash",
+        "Stream", true, "Web", true, "Round", 2, "Stage", "timeout",
+        "Message", "AI 请求超时", "AutoRetried", true, "StreamFallback", false)
+    aiFailureUi := DiagnosticsUi(() => aiFailureSnapshot, NullReporter(), () => 0)
+    failureText := aiFailureUi._Format()
+    Assert.Contains(failureText, "deepseek-flash", "AI failure names the model")
+    Assert.Contains(failureText, "第 2 轮", "AI failure shows the round")
+    Assert.Contains(failureText, "请求超时", "AI failure shows the timeout stage")
+    Assert.Contains(failureText, "已自动重试", "AI failure shows auto-retry")
+    Assert.Contains(failureText, "AI 请求超时", "AI failure keeps the error digest")
     try FileDelete(logPath)
 
     ; A probe that throws must not prevent the panel from being formatted.

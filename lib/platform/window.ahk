@@ -280,6 +280,14 @@ class WindowService {
             return 0
     }
 
+    PidOf(hwnd) {
+        if not hwnd
+            return 0
+        try return WinGetPID("ahk_id " . hwnd)
+        catch
+            return 0
+    }
+
     ; UIPI: a non-elevated hook cannot see an elevated foreground window. The
     ; diagnostics panel uses this to explain "Caps works everywhere except X".
     ActiveElevated() {

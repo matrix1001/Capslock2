@@ -16,6 +16,7 @@ class ResultPopup {
     _titleCtrl := ""
     _copyBtn := ""
     _closeBtn := ""
+    _frameBorder := ""
     _editW := 0
     _editH := 0
     _winW := 0
@@ -120,11 +121,12 @@ class ResultPopup {
         this._anchorX := placed.X + frame.WinW // 2
         this._anchorY := placed.Above ? placed.Y + winH : placed.Y
 
+        this._frameBorder := UiFrameBorder(g, frame.WinW, winH, 0, UiTheme.Divider)
         g.Show(Format("NoActivate x{} y{} w{} h{}", placed.X, placed.Y, frame.WinW, winH))
         UiDragSet(g.Hwnd, 0, 0, frame.CopyX - Round(8 * scale),
             frame.HeaderY + Round(2 * scale) + frame.HeaderH)
         this._gui := g
-        WinSetRegion("0-0 w" . frame.WinW . " h" . winH . " r" . Round(UiTheme.Radius * scale) . "-" . Round(UiTheme.Radius * scale), g.Hwnd)
+        UiSurface.Round(g.Hwnd, frame.WinW, winH, Round(UiTheme.Radius * scale))
         this._ApplyScroll(measured.NeedsScroll)
         this._hotkeys.TempBind("$Esc", this._OnEsc.Bind(this))
         this._escBound := true
@@ -214,7 +216,9 @@ class ResultPopup {
         h := Round(oldH + (newH - oldH) * p)
         try {
             WinMove(x, y, winW, h, "ahk_id " . hwnd)
-            WinSetRegion("0-0 w" . winW . " h" . h . " r" . radius . "-" . radius, hwnd)
+            UiSurface.Round(hwnd, winW, h, radius)
+            if IsObject(this._frameBorder)
+                this._frameBorder.Resize(winW, h)
         } catch {
         }
     }
@@ -319,8 +323,17 @@ class ResultPopup {
 
     _Copy(btn) {
         A_Clipboard := this._text
-        btn.Opt("c" . UiTheme.Accent)
-        this._tasks.After("popup.copy", 800, (*) => btn.Opt("c" . UiTheme.TextMuted))
+        this._tasks.Cancel("popup.copy")
+        btn.Value := Strings.T("已复制")
+        btn.Opt("c" . UiTheme.AiAccent)
+        this._tasks.After("popup.copy", 800, (*) => this._ResetCopy(btn))
+    }
+
+    _ResetCopy(btn) {
+        try {
+            btn.Value := Strings.T("复制")
+            btn.Opt("c" . UiTheme.TextMuted)
+        }
     }
 
     _Dismiss(userInitiated) {
@@ -340,6 +353,7 @@ class ResultPopup {
         this._titleCtrl := ""
         this._copyBtn := ""
         this._closeBtn := ""
+        this._frameBorder := ""
         this._onCancel := ""
         if (userInitiated and IsObject(this._onDismiss)) {
             handler := this._onDismiss

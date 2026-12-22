@@ -50,7 +50,9 @@ class LauncherTestManaged {
 
 class LauncherTestAi {
     EnabledValue := true
+    WebSearchAvailable := false
     Enabled() => this.EnabledValue
+    SupportsWebSearch() => this.WebSearchAvailable
     Actions() => [Map(
         "Id", "Summarize", "Label", "总结", "Prompt", "请用要点总结以下内容。",
         "Model", "", "MaxTokens", "", "Temperature", "", "Favorite", true
@@ -141,20 +143,6 @@ LauncherTestRowPoint(ui, zeroBasedIndex) {
     WinGetClientPos(&clientX, &clientY, , , "ahk_id " . ui._gui.Hwnd)
     localY := ui._bodyTop + (zeroBasedIndex - ui._scroll) * ui._rowH + ui._rowH // 2
     return [clientX + 24, clientY + localY]
-}
-
-LauncherTestWindowRegionTop(hwnd) {
-    hRgn := DllCall("gdi32\CreateRectRgn", "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Ptr")
-    if not hRgn
-        return -1
-    top := -1
-    if DllCall("user32\GetWindowRgn", "Ptr", hwnd, "Ptr", hRgn, "Int") {
-        rect := Buffer(16, 0)
-        if DllCall("gdi32\GetRgnBox", "Ptr", hRgn, "Ptr", rect.Ptr)
-            top := NumGet(rect, 4, "Int")
-    }
-    DllCall("gdi32\DeleteObject", "Ptr", hRgn)
-    return top
 }
 
 TestMain()
@@ -543,6 +531,50 @@ TestMain() {
     ui.Show(true)
     ui._registry := originalRegistry
 
+    ; A web-capable assistant shows the default-mode candidate first and the
+    ; opposite mode second. The default candidate follows the config flag;
+    ; choosing the alternate candidate passes its explicit mode to AiAssistant.
+    ui._ai.WebSearchAvailable := true
+    ui._registry := aiRegistry
+    store.Set("AI", "WebSearch", "0")
+    ui._edit.Value := "zzzzzz-not-found"
+    ui._RefreshResults()
+    Assert.Equal(ui._results.Length, 2, "web-capable launcher shows default and alternate AI modes")
+    Assert.False(ui._results[1]["AiWebSearch"], "configured default off is the first AI candidate")
+    Assert.True(ui._results[2]["AiWebSearch"], "the second AI candidate uses the opposite mode")
+    Assert.Contains(ui._results[1]["Title"], "不联网·默认", "default candidate names its mode")
+    Assert.Contains(ui._results[2]["Title"], "联网", "alternate candidate names the other mode")
+    store.Set("AI", "WebSearch", "1")
+    ui._RefreshResults()
+    Assert.True(ui._results[1]["AiWebSearch"], "configured default on is the first AI candidate")
+    Assert.False(ui._results[2]["AiWebSearch"], "default-on alternate candidate is off")
+    defaultCalls := aiRegistry.Calls.Length
+    ui._ActivateSelected()
+    deadline := A_TickCount + 1000
+    while aiRegistry.Calls.Length <= defaultCalls and A_TickCount < deadline
+        Sleep(10)
+    Assert.Equal(aiRegistry.Calls.Length, defaultCalls + 1, "default AI candidate hands off")
+    Assert.Equal(aiRegistry.Calls[defaultCalls + 1]["Args"].Length, 2,
+        "default candidate omits the override and follows the configured default")
+    ui.Show(true)
+    ui._registry := aiRegistry
+    ui._edit.Value := "zzzzzz-not-found"
+    ui._RefreshResults()
+    ui._selected := 1
+    alternateCalls := aiRegistry.Calls.Length
+    ui._ActivateSelected()
+    deadline := A_TickCount + 1000
+    while aiRegistry.Calls.Length <= alternateCalls and A_TickCount < deadline
+        Sleep(10)
+    Assert.Equal(aiRegistry.Calls.Length, alternateCalls + 1, "alternate AI candidate hands off")
+    Assert.Equal(aiRegistry.Calls[alternateCalls + 1]["Args"].Length, 3,
+        "alternate candidate passes an explicit web override")
+    Assert.Equal(aiRegistry.Calls[alternateCalls + 1]["Args"][3], "noweb",
+        "default-on alternate candidate tells the assistant to skip web search")
+    ui.Show(true)
+    ui._registry := originalRegistry
+    ui._ai.WebSearchAvailable := false
+
     chatStub := LauncherTestChatPopup()
     ui._aiPopup := chatStub
     ui._registry := aiRegistry
@@ -565,6 +597,7 @@ TestMain() {
     Assert.Equal(chatStub.Layout["Pad"], ui._pad, "chat reuses the launcher input padding")
     Assert.Equal(chatStub.Layout["ComposerH"], ui._headerH, "chat reuses the launcher input height")
     chatTopBefore := ui._placedY
+    chatBottomBefore := ui._placedY + ui._height
     chatTargetH := ui._height + 160
     chatStub._composerY := chatTargetH - 180
     ui.OnAiChatLayout(chatTargetH, {Old: [], New: [], Intro: true})
@@ -572,15 +605,15 @@ TestMain() {
     Assert.Equal(ui._placedY + chatStub._composerY, inputTopBefore,
         "intro leaves the search input rectangle anchored")
     Assert.True(ui._placedY < chatTopBefore, "the final window is already higher than the old launcher")
-    if UiMotion.animationsEnabled() {
-        Assert.True(ui._chatIntroActive, "intro reveals the final window with a clipped top")
-        Assert.True(LauncherTestWindowRegionTop(ui._gui.Hwnd) > 0,
-            "intro sets a window region below the final top edge")
-    }
-    deadline := A_TickCount + 2000
-    while ui._chatIntroActive and A_TickCount < deadline
-        Sleep(10)
-    Assert.False(ui._chatIntroActive, "the clipped intro finishes")
+    WinGetPos(, , , &introWindowH, "ahk_id " . ui._gui.Hwnd)
+    Assert.Equal(introWindowH, chatTargetH, "intro immediately uses the final window height")
+    Assert.False(tasks.Has("launcher.chat.clip"), "intro no longer schedules a window-region reveal")
+    Assert.False(tasks.Has("launcher.chat.resize"), "intro no longer animates window geometry")
+    instantH := chatTargetH + 40
+    chatStub._composerY := instantH - 180
+    ui.OnAiChatLayout(instantH, {Instant: true})
+    Assert.Equal(ui._height, instantH, "streaming layout applies its height without a tween")
+    Assert.False(tasks.Has("launcher.chat.resize"), "streaming layout schedules no resize animation")
     ui._OnEscape()
     Assert.Equal(chatStub.OnEscCalls, 1, "Esc is delegated to the embedded chat")
     Assert.False(IsObject(ui._gui), "Esc in chat closes the launcher directly")
@@ -1113,26 +1146,78 @@ TestMain() {
     ; The settings launcher page loads the dynamic rows and switches sections.
     settingsCommands := Map("reload", (*) => true, "reloadScript", (*) => true)
     settingsHotkeys := LauncherTestHotkeys()
+    ConfigCompare.ExampleOverride := A_ScriptDir . "\..\..\Settings.ini.example"
     settingsUi := SettingsGui(SettingsModel(store, registry, windowSvc), settingsCommands,
         NullReporter(), input, tasks, settingsHotkeys, "", fileIndex, clipHistory)
     settingsUi.Show(true)
-    Assert.Equal(settingsUi._pageControls.Length, 7, "settings builds seven managed pages")
-    Assert.Equal(settingsUi._pageDescriptions.Length, 7, "settings has one description per page")
+    Assert.Equal(settingsUi._pageControls.Length, 8, "settings builds eight managed pages")
+    Assert.Equal(settingsUi._pageDescriptions.Length, 8, "settings has one description per page")
+    Assert.Equal(settingsUi._redrawDepth, 0, "page setup leaves window redraw enabled")
     Assert.Equal(settingsUi._pageHeading.Value, "基础", "settings shows the active page heading")
     Assert.True(settingsUi._pageDescription.Value != "", "settings shows the active page description")
     Assert.Equal(SettingsGui.ThemeMode(settingsUi._basic.Theme), "dark", "settings exposes the theme selector")
     Assert.Equal(settingsUi._nav.GetNext(), 1, "settings navigation selects the first page")
-    Assert.Contains(settingsUi._nav.GetText(1, 1), "基础", "settings navigation shows the active page marker")
+    Assert.Equal(settingsUi._nav.GetText(1, 1), "基础", "settings navigation labels have no bullet prefix")
+    navStyle := DllCall("user32\GetWindowLongPtrW", "Ptr", settingsUi._nav.Hwnd, "Int", -16, "Ptr")
+    Assert.True(navStyle & 0x8, "settings navigation keeps its selection highlight when unfocused")
+    Assert.False(settingsUi._pageBuilt[7], "launcher page is built only when first selected")
+    Assert.False(settingsUi._pageBuilt[6], "AI page is still unbuilt")
+    originalDoubleTap := store.Get("Basic", "DoubleTapMs")
+    originalAiEnabled := store.Get("AI", "Enabled")
+    settingsUi._basic.DoubleTap.Value := "350"
+    Assert.Equal(settingsUi._ApplyPending(settingsUi._model), "", "lazy page apply succeeds")
+    Assert.Equal(store.Get("Basic", "DoubleTapMs"), 350, "built Basic page is applied")
+    Assert.Equal(store.Get("AI", "Enabled"), originalAiEnabled, "unbuilt AI page keeps its saved value")
+    store.Set("Basic", "DoubleTapMs", originalDoubleTap)
+    settingsUi._basic.DoubleTap.Value := "" . originalDoubleTap
+    settingsUi._SelectPage(7)
+    Assert.True(not UiDark._available or UiDark._listHeaders.Has(settingsUi._launcherSnippetList.Hwnd),
+        "lazy launcher snippet ListView receives the dark theme")
     listExStyle := SendMessage(0x1037, 0, 0, settingsUi._launcherSnippetList.Hwnd)
     Assert.True(listExStyle & 0x10000, "launcher management ListView uses double buffering")
     Assert.Equal(settingsUi._launcherSnippetRows.Length, 2, "settings loads snippet rows")
-    Assert.Equal(settingsUi._launcherCommandRows.Length, 2, "settings loads custom-command rows")
-    Assert.False(settingsUi._launcherSnippetList.Visible, "launcher panels stay hidden on the Basic tab")
-    settingsUi._SelectPage(7)
     Assert.True(settingsUi._launcherSnippetList.Visible, "snippet section is shown first")
+    Assert.Equal(settingsUi._launcherShownSection, 1, "launcher subpage visibility is cached")
+    Assert.False(settingsUi._launcherSectionsBuilt[2], "custom-command subpage is built lazily")
+    originalFileSearchEnabled := store.Get("FileSearch", "Enabled")
+    Assert.Equal(settingsUi._ApplyPending(settingsUi._model), "", "apply with partial launcher subpages succeeds")
+    Assert.Equal(store.Get("FileSearch", "Enabled"), originalFileSearchEnabled,
+        "unbuilt file-search subpage keeps its saved value")
+    settingsUi._launcherSectionSelect.Value := 2
+    settingsUi._ShowLauncherSection(2)
+    Assert.True(not UiDark._available or UiDark._listHeaders.Has(settingsUi._launcherCommandList.Hwnd),
+        "lazy launcher command ListView receives the dark theme")
+    Assert.Equal(settingsUi._launcherCommandRows.Length, 2, "settings loads custom-command rows on first selection")
+    Assert.True(settingsUi._launcherCommandList.Visible, "custom-command section becomes visible")
+    Assert.False(settingsUi._launcherSnippetList.Visible, "snippet section is hidden after switching tabs")
+    settingsUi._launcherSectionSelect.Value := 1
+    settingsUi._ShowLauncherSection(1)
     Assert.Equal(settingsUi._pageHeading.Value, "启动器", "page heading follows the navigation selection")
     Assert.Equal(settingsUi._nav.GetNext(), 7, "navigation selection follows the launcher page")
-    Assert.Contains(settingsUi._nav.GetText(7, 1), "启动器", "active navigation label updates")
+    Assert.Equal(settingsUi._nav.GetText(7, 1), "启动器", "navigation label stays plain after switching")
+    settingsUi._SelectPage(8)
+    Assert.Equal(settingsUi._pageHeading.Value, "配置对比", "comparison page has its own heading")
+    Assert.True(settingsUi._compareList.Visible, "comparison page shows its diff list")
+    Assert.Equal(settingsUi._compareExampleError, "", "comparison page loads the shipped example")
+    Assert.True(settingsUi._compareSummary.Value != "", "comparison page shows a summary")
+    Assert.True(settingsUi._compareList.GetCount() > 0, "comparison page lists differences")
+    allCompareRows := settingsUi._compareList.GetCount()
+    compareSearchRow := settingsUi._compareVisibleRows[1]
+    settingsUi._compareSearch.Value := "[" . compareSearchRow["Section"] . "] " . compareSearchRow["Key"]
+    settingsUi._RebuildCompareList()
+    Assert.Equal(settingsUi._compareList.GetCount(), 1, "comparison search matches one setting by section and key")
+    settingsUi._compareSearch.Value := "not-a-configured-keyword"
+    settingsUi._RebuildCompareList()
+    Assert.Equal(settingsUi._compareList.GetCount(), 0, "comparison search hides non-matching rows")
+    settingsUi._compareSearch.Value := ""
+    settingsUi._RebuildCompareList()
+    Assert.Equal(settingsUi._compareList.GetCount(), allCompareRows, "clearing comparison search restores the rows")
+    settingsUi._SelectPage(1)
+    Assert.Equal(settingsUi._launcherShownSection, 0, "leaving the launcher clears its subpage state")
+    settingsUi._SelectPage(6)
+    settingsUi._aiList.GetPos(&aiListX, &aiListY, &aiListW, &aiListH)
+    Assert.True(aiListH > 100, "AI actions list has usable multi-row height")
+    Assert.Equal(settingsUi._redrawDepth, 0, "page switching leaves redraw enabled")
     settingsUi._SelectPage(1)
     Assert.False(settingsUi._launcherSnippetList.Visible, "leaving the launcher tab hides its panel")
     settingsUi._SelectPage(7)
@@ -1169,11 +1254,123 @@ TestMain() {
         "clearing the selected snippet shortcut updates pending keymap")
     Assert.Equal(settingsUi._launcherSnippetList.GetText(mailRow, 5), "未设置",
         "snippet list reflects the cleared shortcut")
+
+    ; Navigation clicks only let ListView paint its native selection first;
+    ; the page swap is coalesced on the next task turn. This keeps rapid mouse
+    ; clicks from queueing several whole-form visibility passes and leaving
+    ; multiple highlighted rows on screen.
+    settingsUi._SelectPage(1)
+    settingsUi._nav.Modify(2, "Select Focus Vis")
+    settingsUi._OnNavChange()
+    Assert.Equal(settingsUi._activePage, 1, "navigation click defers the page switch")
+    Assert.True(tasks.Has("settings.nav." . ObjPtr(settingsUi)), "navigation switch waits on TaskHost")
+    Sleep(250)
+    Assert.Equal(settingsUi._activePage, 2, "deferred navigation reaches the selected page")
+    Assert.Equal(settingsUi._pageHeading.Value, "键位", "heading catches up with the selected navigation row")
+    settingsUi._nav.Modify(3, "Select Focus Vis")
+    settingsUi._OnNavChange()
+    settingsUi._nav.Modify(4, "Select Focus Vis")
+    settingsUi._OnNavChange()
+    Sleep(250)
+    Assert.Equal(settingsUi._activePage, 4, "rapid navigation changes coalesce to the latest selection")
+    Assert.Equal(settingsUi._nav.GetNext(), 4, "native selection stays on the latest row")
+    settingsUi._nav.Modify(5, "Select Focus Vis")
+    settingsUi._OnNavChange()
+    settingsUi._nav.Modify(4, "Select Focus Vis")
+    settingsUi._OnNavChange()
+    Sleep(250)
+    Assert.Equal(settingsUi._activePage, 4, "returning to the active row cancels the pending switch")
+    AssertSettingsPageLayout(settingsUi, "zh")
     settingsUi._Destroy()
+    Strings.Init("en")
+    englishSettings := SettingsGui(SettingsModel(store, registry, windowSvc), settingsCommands,
+        NullReporter(), input, tasks, settingsHotkeys, "", fileIndex, clipHistory)
+    englishSettings.Show(true)
+    AssertSettingsPageLayout(englishSettings, "en")
+    englishSettings._Destroy()
+    ConfigCompare.ExampleOverride := ""
+    Strings.Init("zh")
+
+    ; App discovery is snapshotted to disk so a fresh process can paint the
+    ; launcher immediately and refresh the list later. Validate the cache
+    ; shape and freshness instead of trusting arbitrary JSON.
+    cachePath := tmpDir . "\launcher-apps.json"
+    Assert.True(LauncherUi.SaveAppsCache(cachePath, fakeApps), "launcher app cache saves")
+    LauncherUi._apps := []
+    LauncherUi._appsTick := 0
+    Assert.True(LauncherUi.AppsNeedRefresh(), "missing in-memory apps need a refresh")
+    snapshotApps := LauncherUi.AppsSnapshot(cachePath)
+    Assert.Equal(snapshotApps.Length, fakeApps.Length, "launcher snapshot loads cached apps")
+    Assert.Equal(snapshotApps[1]["Title"], fakeApps[1]["Title"], "snapshot preserves app titles")
+    Assert.False(LauncherUi.AppsNeedRefresh(), "fresh disk cache avoids an immediate rescan")
+    badCachePath := tmpDir . "\launcher-apps-bad.json"
+    badHandle := FileOpen(badCachePath, "w", "UTF-8-RAW")
+    badHandle.Write("{not valid json")
+    badHandle.Close()
+    LauncherUi._apps := []
+    LauncherUi._appsTick := 0
+    Assert.False(LauncherUi.LoadAppsCache(badCachePath), "malformed app cache is rejected")
+    Assert.Equal(LauncherUi._apps.Length, 0, "malformed app cache does not replace the snapshot")
+    LauncherUi._apps := fakeApps
+    LauncherUi._appsTick := A_TickCount
 
     try DirDelete(tmpDir, true)
     LauncherUi.ScreenReaderOverride := -1
     Assert.Done()
+}
+
+AssertSettingsPageLayout(settingsUi, scopeName) {
+    for pageIndex in [1, 2, 3, 4, 5, 6, 7, 8] {
+        settingsUi._SelectPage(pageIndex)
+        rects := []
+        cardBottom := 0
+        violations := ""
+        for ctrl in settingsUi._pageControls[pageIndex] {
+            try {
+                if not ctrl.Visible
+                    continue
+                ctrl.GetPos(&x, &y, &w, &h)
+            } catch
+                continue
+            kind := ctrl.Type
+            if (kind = "Text" and h <= 2 and w > 100) {
+                cardBottom := Max(cardBottom, y + h)
+                continue
+            }
+            if (w <= 2 or h <= 2)
+                continue
+            rects.Push({Kind: kind, X: x, Y: y, W: w, H: h})
+        }
+        Assert.True(cardBottom > 0, scopeName . " page " . pageIndex . " has a card bottom border")
+        for rect in rects {
+            if (rect.Y + rect.H > cardBottom - 8)
+                violations .= " lower " . rect.Kind . "@" . rect.X . "," . rect.Y . " " . rect.W . "x" . rect.H
+            if (rect.X + rect.W > UiTheme.SettingsW - 8)
+                violations .= " right " . rect.Kind . "@" . rect.X . "," . rect.Y . " " . rect.W . "x" . rect.H
+        }
+        loop rects.Length - 1 {
+            first := rects[A_Index]
+            secondIndex := A_Index + 1
+            while (secondIndex <= rects.Length) {
+                second := rects[secondIndex]
+                overlapX := Min(first.X + first.W, second.X + second.W) - Max(first.X, second.X)
+                overlapY := Min(first.Y + first.H, second.Y + second.H) - Max(first.Y, second.Y)
+                if (overlapX > 2 and overlapY > 2)
+                    violations .= " overlap " . first.Kind . "@" . first.X . "," . first.Y . " with " . second.Kind . "@" . second.X . "," . second.Y
+                secondIndex += 1
+            }
+        }
+        Assert.Equal(violations, "", scopeName . " settings page " . pageIndex . " layout fits")
+        if (UiDark._available and UiTheme.CurrentTheme = "dark") {
+            for ctrl in settingsUi._pageControls[pageIndex] {
+                try {
+                    if (ctrl.Type = "ListView" and not UiDark._listHeaders.Has(ctrl.Hwnd))
+                        Assert.True(false, scopeName . " settings page " . pageIndex
+                            . " lazy ListView receives the dark theme")
+                }
+            }
+        }
+    }
 }
 
 LongTestPath(path) {

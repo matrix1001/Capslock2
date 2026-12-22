@@ -4,7 +4,7 @@
 # The version in lib/core/version.ahk is the single source of truth: this
 # script refuses to build when -Version and AppVersion.Value disagree.
 param(
-[string]$Version = '3.3.0',
+[string]$Version = '3.4.0',
     [switch]$SkipTests,
     [switch]$SkipExe,
     [string]$OutDir = '',
@@ -195,14 +195,29 @@ if (-not $SkipExe) {
             '/compress', '0',
             '/silent'
         )
-        $compileProcess = Start-Process -FilePath $compiler -ArgumentList $compileArgs -WorkingDirectory $root -NoNewWindow -Wait -PassThru
+        # Windows PowerShell 5.1 can lose the Process object while -PassThru
+        # is waiting on a short-lived GUI compiler. Use the .NET API directly
+        # so the compiler has fully exited (and released its inputs) before
+        # reading ExitCode or touching the output.
+        $compileInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $compileInfo.FileName = $compiler
+        $compileInfo.Arguments = ($compileArgs -join ' ')
+        $compileInfo.WorkingDirectory = $root
+        $compileInfo.UseShellExecute = $false
+        $compileInfo.CreateNoWindow = $true
+        $compileProcess = [System.Diagnostics.Process]::Start($compileInfo)
+        if (-not $compileProcess.WaitForExit(300000)) {
+            try { $compileProcess.Kill() } catch {}
+            throw 'Ahk2Exe timed out after 300 seconds'
+        }
+        $compileExitCode = $compileProcess.ExitCode
     } finally {
         $env:TEMP = $previousTemp
         $env:TMP = $previousTmp
         if (Test-Path -LiteralPath $compileScript) { Remove-Item -LiteralPath $compileScript -Force }
     }
-    if ($compileProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $compileOut)) {
-        throw "Ahk2Exe failed (exit $($compileProcess.ExitCode))"
+    if ($compileExitCode -ne 0 -or -not (Test-Path -LiteralPath $compileOut)) {
+        throw "Ahk2Exe failed (exit $compileExitCode)"
     }
     $header = [IO.File]::ReadAllBytes($compileOut)[0..1]
     if ($header[0] -ne 0x4D -or $header[1] -ne 0x5A) {

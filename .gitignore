@@ -10,6 +10,7 @@ docs/*
 !docs/architecture.md
 !docs/guide.md
 !docs/guide-en.md
+!docs/performance.md
 
 # Scratch space: probes, one-off results, drafts. Never committed.
 temp/

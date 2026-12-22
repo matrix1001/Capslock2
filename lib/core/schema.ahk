@@ -39,9 +39,11 @@ class ConfigSchema {
             "AI", Map(
                 "Enabled", {Type: "bool", Default: 0, Label: "Enable AI actions"},
                 "BaseUrl", {Type: "string", Default: "https://api.deepseek.com", Label: "Base URL"},
-                "Model", {Type: "string", Default: "deepseek-chat", Label: "Model"},
+                "Model", {Type: "string", Default: "deepseek-flash", Label: "Model"},
                 "ApiKey", {Type: "string", Default: "", Label: "API key"},
                 "Timeout", {Type: "int", Default: 60, Min: 5, Max: 300, Label: "AI timeout (s)"},
+                "Stream", {Type: "bool", Default: 1, Label: "Stream AI responses"},
+                "WebSearch", {Type: "bool", Default: 1, Label: "Default web search"},
                 "MaxInputChars", {Type: "int", Default: 4000, Min: 100, Max: 20000, Label: "Max input characters"},
                 "MaxTokens", {Type: "int", Default: 800, Min: 64, Max: 8192, Label: "Max output tokens"},
                 "MaxTurns", {Type: "int", Default: 5, Min: 1, Max: 20, Label: "Max conversation turns"},

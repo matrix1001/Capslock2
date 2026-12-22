@@ -16,17 +16,24 @@
 #Include platform\autostart.ahk
 #Include platform\window.ahk
 #Include platform\system.ahk
+#Include platform\screen_image.ahk
 #Include platform\http.ahk
 #Include platform\hook.ahk
 
 #Include services\config_store.ahk
+#Include services\config_compare.ahk
 #Include services\config_watcher.ahk
+#Include services\ui_state.ahk
+#Include services\upgrade_advice.ahk
 #Include services\keymap.ahk
 #Include services\caps.ahk
 #Include services\input.ahk
 #Include services\managed.ahk
 #Include services\translate.ahk
 #Include services\ai.ahk
+#Include services\ocr.ahk
+#Include services\ai_apply.ahk
+#Include services\update_checker.ahk
 #Include services\python.ahk
 #Include services\launcher.ahk
 #Include services\launcher_tools.ahk
@@ -46,6 +53,8 @@
 #Include ui\ui_text.ahk
 #Include ui\ui_motion.ahk
 #Include ui\ui_dark.ahk
+#Include ui\screenshot_pin.ahk
+#Include ui\screenshot_overlay.ahk
 #Include ui\notify.ahk
 #Include ui\result_popup.ahk
 #Include ui\markdown_rtf.ahk

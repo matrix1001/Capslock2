@@ -10,6 +10,9 @@ class App {
     managed := ""
     translate := ""
     ai := ""
+    ocr := ""
+    aiApply := ""
+    updateChecker := ""
     python := ""
     registry := ""
     keymap := ""
@@ -26,6 +29,7 @@ class App {
     clipboardHistory := ""
     tray := ""
     watcher := ""
+    uiState := ""
     autostart := ""
     commands := ""
     panel := ""
@@ -37,7 +41,9 @@ class App {
     _startedAt := 0
     _lastReload := 0
     _configWarningCount := 0
+    _appCachePath := ""
     _test := ""
+    _adapters := ""
 
     ; The optional third argument is a test-only seam: an object with
     ; Reporter, Hotkeys and DataDir keeps App tests off the real notification,
@@ -94,6 +100,9 @@ class App {
 
         this.tasks := TaskHost((msg) => this.reporter.Error(msg, "task"))
         this.reporter.SetTasks(this.tasks)
+        stateDir := this._Hermetic() ? this._test.DataDir : localAppData . "\Capslock2"
+        this.uiState := UiState(stateDir . "\ui-state.txt")
+        this._appCachePath := stateDir . "\launcher-apps.json"
 
         if (not this._safeMode and this.config.Get("Basic", "Admin") = 1 and not A_IsAdmin) {
             if (this._restarted) {
@@ -112,6 +121,9 @@ class App {
         this.managed := ManagedService(this.config, this.process, this.reporter, this.tasks)
         this.translate := TranslateService(this.config, this.http)
         this.ai := AiService(this.config, this.http, this._TouchConfigWatcher.Bind(this))
+        this.ocr := OcrService(this.config, this.http, this.tasks, this.reporter)
+        this.aiApply := AiApplyService(this.window)
+        this.updateChecker := UpdateChecker(this.http, this.tasks)
         this.python := PythonService(this.config, this.process)
         this.fileIndex := LauncherFileIndex(this.config, this.tasks, this.reporter)
         if this._Hermetic()
@@ -120,7 +132,7 @@ class App {
             this.clipboardHistory := ClipboardHistory(this.config, this.reporter)
 
         this.registry := AdapterRegistry()
-        RegisterBuiltinAdapters(this.registry, this)
+        this._adapters := RegisterBuiltinAdapters(this.registry, this)
         if this._safeMode
             this.reporter.Info(Strings.T("安全模式：未加载用户适配器"))
         else {
@@ -172,8 +184,16 @@ class App {
         autostartExe := A_IsCompiled ? A_ScriptFullPath : A_AhkPath
         autostartScript := A_IsCompiled ? "" : A_ScriptFullPath
         this.autostart := AutostartService(A_Startup, autostartExe, autostartScript)
-        if this._firstRun and not this._skipAutostart
-            this._AskFirstRun()
+        if this._firstRun {
+            if not this._safeMode and not this._Hermetic() {
+                this._ShowFirstRunGuide()
+                if not this._skipAutostart
+                    this._AskFirstRun()
+                this._RememberSeenVersion()
+            }
+        } else if not this._safeMode and not this._Hermetic() {
+            this._MaybeShowUpgradeNotice()
+        }
         this._EnsureAutostart()
 
         this.reporter.Info(Strings.T("Capslock2 已启动。配置：") . this.config.Path())
@@ -193,6 +213,7 @@ class App {
             "toggleClipboardHistoryPause", () => this.ToggleClipboardHistoryPause(),
             "settings", () => this.ShowSettings(),
             "diagnostics", () => this.ShowDiagnostics(),
+            "screenshot", () => this.RequestScreenshot(),
             "managedPanel", () => this.ShowManagedPanel(),
             "managedStartAll", () => this.managed.StartAll(),
             "managedStopAll", () => this.managed.StopAll(),
@@ -215,13 +236,13 @@ class App {
         )
     }
 
-    ShowLauncher() {
+    ShowLauncher(hidden := false) {
         if not IsObject(this.launcher)
             this.launcher := LauncherUi(this.tasks, this.config, this.reporter, this.registry,
                 this.keymap, this.window, this.managed, this.ai, this.commands, this.input,
                 this.hotkeys, this._TouchConfigWatcher.Bind(this), this.fileIndex, this.clipboardHistory,
-                this.aiPopup)
-        this.launcher.Show()
+                this.aiPopup, this._appCachePath)
+        this.launcher.Show(hidden)
     }
 
     ResetLauncherPosition() {
@@ -265,12 +286,20 @@ class App {
     }
 
     _PrewarmLauncher() {
-        try LauncherUi.PrewarmApps()
-        catch as e
-            this.reporter.Error(Strings.T("启动器预加载失败：") . e.Message, "launcher")
+        launcherOpen := IsObject(this.launcher) and this.launcher.IsOpen()
+        if LauncherUi.AppsNeedRefresh() and not launcherOpen {
+            try LauncherUi.RefreshAppsAsync(this.tasks, this._appCachePath, this._OnPrewarmAppsDone.Bind(this))
+            catch as e
+                this.reporter.Error(Strings.T("启动器预加载失败：") . e.Message, "launcher")
+        }
         try this.fileIndex.Warm()
         catch as e
             this.reporter.Error(Strings.T("启动器预加载失败：") . e.Message, "launcher")
+    }
+
+    _OnPrewarmAppsDone(ok, errorMessage) {
+        if not ok
+            this.reporter.Error(Strings.T("启动器预加载失败：") . errorMessage, "launcher")
     }
 
     ReloadConfig() {
@@ -370,6 +399,31 @@ class App {
         DiagnosticsUi.Show(() => this.Snapshot(), this.reporter, () => this.reporter.OpenLog(), () => this.OpenConfigFolder())
     }
 
+    RequestScreenshot() {
+        if IsObject(ScreenshotOverlay._current) {
+            ScreenshotOverlay._current.Cancel()
+            return
+        }
+        ; A tray click still has its popup menu on screen when the callback runs.
+        ; Let the menu close and the previous frame settle before freezing it.
+        this.tasks.After("screenshot.open", 120, () => this.ShowScreenshot())
+    }
+
+    ShowScreenshot() {
+        if IsObject(ScreenshotOverlay._current) {
+            ScreenshotOverlay._current.Cancel()
+            return
+        }
+        ScreenshotOverlay.Start(this.hotkeys, this.reporter, this.ocr,
+            this.StartScreenshotAi.Bind(this))
+    }
+
+    StartScreenshotAi(context, onClosed := "") {
+        if not IsObject(this._adapters)
+            return false
+        return this._adapters.StartScreenshotAi(context, onClosed)
+    }
+
     ShowManagedPanel() {
         if not IsObject(this.panel)
             this.panel := ManagedPanelUi(this.managed, this.tasks, this.reporter, this.commands)
@@ -461,7 +515,11 @@ class App {
             "Script", A_ScriptFullPath,
             "Config", this.config.Path(),
             "Repo", "https://github.com/matrix1001/capslock2"
-        ))
+        ), this._CheckForUpdates.Bind(this))
+    }
+
+    _CheckForUpdates(onDone) {
+        this.updateChecker.Check(AppVersion.Value, this.config.Get("Basic", "Proxy"), onDone)
     }
 
     ReportFailure(failure, context) {
@@ -508,7 +566,8 @@ class App {
             "Managed", this.managed.Snapshot(),
             "Warnings", this.reporter.RecentWarnings(),
             "Errors", this.reporter.RecentErrors(),
-            "LogPath", this.reporter.LogPath()
+            "LogPath", this.reporter.LogPath(),
+            "LastAiFailure", IsObject(this._adapters) ? this._adapters.LastAiFailure() : ""
         )
     }
 
@@ -530,17 +589,77 @@ class App {
         return this.autostart.Matches(link, this.config.Path()) ? "installed (this config)" : "installed (different config)"
     }
 
+    _ShowFirstRunGuide() {
+        UiDialog.Message(this._FirstRunGuideText(), Strings.T("Capslock2 - 快速上手"), 0, Strings.T("开始使用"))
+    }
+
+    _FirstRunGuideText() {
+        guide := Strings.T("按住 Caps，再按 h/j/k/l 移动光标；松开 Caps 后恢复正常输入。") . "`n`n"
+        guide .= Strings.T("Caps + Space：打开启动器，搜索应用、文件和命令。") . "`n`n"
+        guide .= Strings.T("Caps + t：翻译选中的文本。") . "`n`n"
+        guide .= Strings.T("AI 是可选功能：选中文本后按 Caps + S；需要先在 设置 → AI 配置。不配置也不影响其他功能。") . "`n`n"
+        guide .= Strings.T("全部快捷键都可以在 设置 → 键位 中修改。")
+        return guide
+    }
+
+    _RememberSeenVersion() {
+        outcome := this.uiState.SetLastSeenVersion(AppVersion.Value)
+        if not outcome.Ok
+            this.reporter.Warn(Strings.T("无法保存升级状态：") . outcome.Failure.Message, "upgrade")
+    }
+
+    _MaybeShowUpgradeNotice() {
+        seen := Trim(this.uiState.GetLastSeenVersion())
+        if (seen = AppVersion.Value)
+            return
+        notes := this._UpgradeHighlightsText()
+        recommendation := ""
+        if not this.config.RefuseWrite()
+            recommendation := UpgradeAdvice.KeymapRecommendation(this.config)
+        if IsObject(recommendation) and recommendation.Conflict {
+            notes .= "`n`n" . Format(Strings.T("检测到旧默认的 space=WindowToggleOnTop，但 alt_space 已绑定为 {}；为避免覆盖，没有自动修改键位。"),
+                recommendation.AltValue)
+        }
+        try {
+            if not UiDialog.Message(notes, Format(Strings.T("Capslock2 已更新到 {}"), AppVersion.Value), 0, Strings.T("知道了"))
+                return
+            if IsObject(recommendation) and recommendation.Available {
+                prompt := Strings.T("检测到一套适合新版的推荐键位：") . "`n`n"
+                for change in recommendation.Changes {
+                    oldValue := change.Old = "" ? Strings.T("未绑定") : change.Old
+                    prompt .= "  " . change.Key . "：" . oldValue . " → " . change.New . "`n"
+                }
+                prompt .= "`n" . Strings.T("只替换仍是旧默认值的条目，其他键不会改动。现在采纳吗？")
+                if UiDialog.Confirm(prompt, Strings.T("推荐键位"), 0, false) {
+                    applied := UpgradeAdvice.ApplyKeymap(this.config)
+                    if applied.Ok
+                        this.ReloadConfig()
+                    else
+                        this.reporter.Warn(Strings.T("推荐键位保存失败：") . applied.Failure.Message, "upgrade")
+                }
+            }
+        } finally {
+            this._RememberSeenVersion()
+        }
+    }
+
+    _UpgradeHighlightsText() {
+        notes := Strings.T("这次更新的重点：") . "`n`n"
+        notes .= "• " . Strings.T("AI 回答可以直接粘贴回原窗口：结果窗里按 Ctrl+Shift+Enter，或点击“粘贴到原窗口”。") . "`n"
+        notes .= "• " . Strings.T("置顶可以移到 Caps+Alt+Space，让 Caps+Space 打开启动器；推荐只会替换仍是旧默认值的键位。") . "`n"
+        notes .= "• " . Strings.T("首次使用提示重新整理，更清楚地介绍启动器和可选的 AI。") . "`n`n"
+        notes .= Strings.T("你的其他自定义配置不会因这次更新被修改。")
+        return notes
+    }
+
     _AskFirstRun(answer := "") {
-        text := Strings.T("Caps + h/j/k/l  -  移动光标") . "`n"
-        text .= Strings.T("Caps + 1..5      -  跳到快速窗口") . "`n"
-        text .= Strings.T("Caps + t         -  翻译选中的文本") . "`n"
-        text .= Strings.T("按住 Caps        -  在托盘提示里查看当前层") . "`n`n"
+        prompt := ""
         conflicts := this._DetectConflicts()
         if (conflicts.Length > 0)
-            text .= Strings.T("检测到可能的冲突：") . this._JoinConflicts(conflicts) . "`n`n"
-        text .= Strings.T("要随 Windows 启动 Capslock2 吗？")
+            prompt .= Strings.T("检测到可能的冲突：") . this._JoinConflicts(conflicts) . "`n`n"
+        prompt .= Strings.T("要随 Windows 启动 Capslock2 吗？")
         if (answer = "")
-            answer := UiDialog.Confirm(text, Strings.T("Capslock2 - 首次运行")) ? "Yes" : "No"
+            answer := UiDialog.Confirm(prompt, Strings.T("Capslock2 - 首次运行")) ? "Yes" : "No"
         if (answer = "No") {
             this.config.Set("Basic", "StartUp", 0)
             saved := this.config.Save()
@@ -633,6 +752,8 @@ class App {
     }
 
     _OnExit(reason, code) {
+        if IsObject(this.ocr)
+            try this.ocr.Cancel()
         try this.tasks.CancelAll()
         return 0
     }

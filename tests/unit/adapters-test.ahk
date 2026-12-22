@@ -29,6 +29,10 @@ class FakeClipboard {
         this.TextReads += 1
         return this.Snapshot
     }
+    SetText(text) {
+        this.Text := text
+        return true
+    }
 }
 
 class FakeTranslate {
@@ -74,6 +78,8 @@ class FakeHttp {
     Request := ""
     PostUrl := ""
     FirstStartFailure := ""
+    StreamRequest := ""
+    StreamCalls := 0
     __New(request) {
         this.Request := request
     }
@@ -89,6 +95,45 @@ class FakeHttp {
         }
         return Result.Success(this.Request)
     }
+    BeginPostStream(url, body, headers := "", timeout := 0, proxy := "") {
+        this.StreamCalls += 1
+        this.StreamUrl := url
+        this.StreamBody := body
+        return Result.Success(this.StreamRequest)
+    }
+}
+
+class FakeStreamRequest {
+    Queue := []
+    Aborted := 0
+    Poll() {
+        if (this.Queue.Length = 0)
+            return {State: "pending", Chunks: [], Status: 200, Failure: ""}
+        return this.Queue.RemoveAt(1)
+    }
+    Abort() {
+        this.Aborted += 1
+    }
+}
+
+class FakeAiStreamDecoder {
+    AnswerValue := ""
+    ProgressValue := ""
+    ServerToolCalls := []
+    Sources := []
+    DoneValue := false
+    FailedValue := false
+    FeedCalls := 0
+    Feed(ptr, length) {
+        this.FeedCalls += 1
+        this.AnswerValue .= StrGet(ptr, length, "UTF-8")
+    }
+    Answer() => this.AnswerValue
+    Progress() => this.ProgressValue
+    Done() => this.DoneValue
+    Failed() => this.FailedValue
+    Finish() => Result.Success({Text: this.AnswerValue, Truncated: false,
+        ServerToolCalls: this.ServerToolCalls, Sources: this.Sources})
 }
 
 class FakePopup {
@@ -200,6 +245,11 @@ class FakeAi {
     BuildCalls := 0
     BuiltMessages := ""
     BuiltAction := ""
+    BuildStream := false
+    BuiltWebSearch := false
+    SupportsWeb := false
+    ModelName := "deepseek-flash"
+    StreamDecoder := ""
     __New() {
         this.Items := [Map("Id", "Translate", "Label", "翻译", "Prompt", "p")]
         this.BuildResult := Result.Success({Url: "http://fake/ai", Body: "{}", Headers: Map(), Proxy: "", PlainHttpWarning: false})
@@ -207,6 +257,9 @@ class FakeAi {
     }
     Enabled() => this.EnabledValue
     Actions() => this.Items
+    SupportsWebSearch(action := "") => this.SupportsWeb
+    _ActionModel(action := "") => this.ModelName
+    ActionModelName(action := "") => this.ModelName
     NewMessages(action, sourceText) {
         return [
             Map("role", "system", "content", action["Prompt"]),
@@ -228,13 +281,19 @@ class FakeAi {
         this.Remembered := answer
         this.RememberCalls += 1
     }
-    Build(messages, action := "") {
+    Build(messages, action := "", stream := false, webSearch := false) {
         this.BuiltMessages := messages
         this.BuiltAction := action
         this.BuildCalls += 1
+        this.BuildStream := stream
+        this.BuiltWebSearch := webSearch
         return this.BuildResult
     }
     Parse(body) => this.ParseResult
+    NewStreamDecoder() {
+        this.StreamDecoder := FakeAiStreamDecoder()
+        return this.StreamDecoder
+    }
 }
 
 class FakeConfig {
@@ -262,11 +321,13 @@ class FakeInput {
 
 class FakeWindow {
     Hwnd := 4242
+    Pid := 1337
     ExeName := "code.exe"
     WindowTitle := "Script.ahk - Visual Studio Code"
     ExeCalls := 0
     TitleCalls := 0
     ActiveHwnd() => this.Hwnd
+    PidOf(hwnd) => this.Pid
     ExeOf(hwnd) {
         this.ExeCalls += 1
         return this.ExeName
@@ -279,6 +340,7 @@ class FakeWindow {
 
 class FakeAiPopup {
     View := ""
+    _embedded := false
     Shows := 0
     Dismissed := 0
     Open := false
@@ -288,9 +350,12 @@ class FakeAiPopup {
     OnDismiss := ""
     OnFollowUp := ""
     OnRegenerate := ""
+    OnApply := ""
     OnCancel := ""
     OnInputRequest := ""
+    OnWebSearch := ""
     Focused := 0
+    BroughtToFront := 0
     SetOnDismiss(fn) {
         this.OnDismiss := fn
     }
@@ -300,6 +365,9 @@ class FakeAiPopup {
     SetOnRegenerate(fn) {
         this.OnRegenerate := fn
     }
+    SetOnApply(fn) {
+        this.OnApply := fn
+    }
     SetOnCancel(fn) {
         this.OnCancel := fn
     }
@@ -308,6 +376,9 @@ class FakeAiPopup {
     }
     SetOnInputRequest(fn) {
         this.OnInputRequest := fn
+    }
+    SetOnWebSearch(fn) {
+        this.OnWebSearch := fn
     }
     Show(view) {
         this.View := view
@@ -322,9 +393,31 @@ class FakeAiPopup {
     FocusComposer() {
         this.Focused += 1
     }
+    BringToFront() {
+        this.BroughtToFront += 1
+    }
     PrefillComposer(text) {
         this.Prefilled := text
         this.PrefillCalls += 1
+    }
+}
+
+class FakeAiApply {
+    Calls := []
+    ResultValue := ""
+    __New() {
+        this.ResultValue := Result.Success(true)
+    }
+    Apply(hwnd, pid, text) {
+        this.Calls.Push(Map("Hwnd", hwnd, "Pid", pid, "Text", text))
+        return this.ResultValue
+    }
+}
+
+class FakeScreenshotAiReturn {
+    Calls := 0
+    Call() {
+        this.Calls += 1
     }
 }
 
@@ -335,6 +428,7 @@ class FakeApp {
     http := ""
     popup := ""
     aiPopup := ""
+    aiApply := ""
     tasks := ""
     reporter := ""
     config := ""
@@ -354,6 +448,7 @@ class FakeApp {
         this.http := FakeHttp(request)
         this.popup := FakePopup()
         this.aiPopup := FakeAiPopup()
+        this.aiApply := FakeAiApply()
         this.tasks := FakeTasks()
         this.reporter := FakeReporter()
         this.config := FakeConfig()
@@ -374,6 +469,13 @@ class FakeApp {
     ReportFailure(failure, context) {
         this.reporter.Warn(failure.Message, context)
     }
+}
+
+StreamChunk(text) {
+    size := Max(StrPut(text, "UTF-8"), 1)
+    bytes := Buffer(size, 0)
+    StrPut(text, bytes, "UTF-8")
+    return {Data: bytes, Length: size - 1}
 }
 
 TestMain()
@@ -721,7 +823,7 @@ TestMain() {
     ; Context placeholders are explicit: only requested values are read.
     app := FakeApp(FakeRequest("pending"))
     app.ai.Items[1]["Prompt"] := "APP={{app}} WIN={{window}} CLIP={{clipboard}}"
-    app.ai.Items[1]["Model"] := "deepseek-reasoner"
+    app.ai.Items[1]["Model"] := "deepseek-v4-pro"
     app.ai.Items[1]["MaxTokens"] := "512"
     app.ai.Items[1]["Temperature"] := "0.3"
     app.window.ExeName := "code.exe"
@@ -730,7 +832,7 @@ TestMain() {
     adapter := BuiltinAdapters(app)
     adapter.AiAction(["Translate"])
     Assert.Equal(app.ai.BuiltMessages[1]["content"], "APP=code.exe WIN=demo.ahk - VS Code CLIP=clip body", "context placeholders expand")
-    Assert.Equal(app.ai.BuiltAction["Model"], "deepseek-reasoner", "action model reaches Build")
+    Assert.Equal(app.ai.BuiltAction["Model"], "deepseek-v4-pro", "action model reaches Build")
     Assert.Equal(app.ai.BuiltAction["MaxTokens"], "512", "action max tokens reach Build")
     Assert.Equal(app.ai.BuiltAction["Temperature"], "0.3", "action temperature reaches Build")
     Assert.Equal(app.window.ExeCalls, 1, "requested app is read once")
@@ -905,6 +1007,20 @@ TestMain() {
     app.tasks.Fn.Call()
     Assert.Equal(app.aiPopup.View["Status"], "ready", "direct-send assistant answer arrives")
 
+    ; Launcher embeds the same popup before calling AiAssistant. The adapter
+    ; must not dismiss that attached popup and accidentally fall back to a
+    ; standalone window near the mouse cursor.
+    app := FakeApp(FakeRequest("done"))
+    app.aiPopup._embedded := true
+    adapter := BuiltinAdapters(app)
+    adapter.AiAssistant(["内嵌提问", "send"])
+    Assert.Equal(app.aiPopup.Dismissed, 0, "embedded assistant does not dismiss the launcher's attached popup")
+    Assert.Equal(app.aiPopup.Shows, 1, "embedded assistant populates the existing popup")
+    Assert.Equal(app.aiPopup.View["Status"], "busy", "embedded assistant starts the busy view")
+    Assert.Equal(app.aiPopup.View["Blocks"][1]["Text"], "内嵌提问", "embedded assistant keeps the launcher question")
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "ready", "embedded assistant answer arrives in the same popup")
+
     ; Disabled AI warns once and never opens the assistant.
     app := FakeApp(FakeRequest("pending"))
     app.ai.EnabledValue := false
@@ -1005,6 +1121,348 @@ TestMain() {
     Assert.False(app.aiPopup.Open, "cancelling the first round closes the popup")
     app.tasks.Fn.Call()
     Assert.Equal(app.ai.BuildCalls, buildsBeforeCancel, "a stale retry callback starts nothing")
+
+    ; Applying an answer is an explicit adapter action. It passes the recorded
+    ; source window, PID and latest final answer to the write-back service and
+    ; closes only after that service confirms the paste was sent.
+    app := FakeApp(FakeRequest("done"))
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    Assert.True(IsObject(app.aiPopup.OnApply), "apply handler installed")
+    adapter._ApplyAiAnswerNow(adapter._aiConversationId)
+    Assert.Equal(app.aiApply.Calls.Length, 0, "busy conversation does not apply")
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "ready", "answer ready before applying")
+    app.aiPopup.OnApply.Call()
+    Assert.Equal(app.tasks.LastTimer, "ai.apply", "apply is deferred through TaskHost")
+    Assert.Equal(app.aiApply.Calls.Length, 0, "apply waits for the deferred callback")
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiApply.Calls.Length, 1, "apply service called once")
+    Assert.Equal(app.aiApply.Calls[1]["Hwnd"], 4242, "apply targets the source window")
+    Assert.Equal(app.aiApply.Calls[1]["Pid"], 1337, "apply verifies the source process")
+    Assert.Equal(app.aiApply.Calls[1]["Text"], "答案", "apply sends the latest answer")
+    Assert.False(app.aiPopup.Open, "successful apply closes the result window")
+    Assert.Equal(app.reporter.Warns.Length, 0, "successful apply does not warn")
+
+    ; A refused paste never disappears silently: the answer goes to the user's
+    ; clipboard, a warning explains why, and the result window stays available.
+    app := FakeApp(FakeRequest("done"))
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    app.tasks.Fn.Call()
+    app.aiApply.ResultValue := Result.FailWith("focus", "could not activate", "ai.apply")
+    app.aiPopup.OnApply.Call()
+    app.tasks.Fn.Call()
+    Assert.True(app.aiPopup.Open, "failed apply keeps the result window")
+    Assert.Equal(app.aiPopup.BroughtToFront, 1, "failed apply brings the result back")
+    Assert.Equal(app.clipboard.Text, "答案", "failed apply copies the answer")
+    Assert.Equal(app.reporter.Warns.Length, 1, "failed apply reports one warning")
+    Assert.Contains(app.reporter.Warns[1], "无法激活原窗口", "failed apply explains the refusal")
+    Assert.Contains(app.reporter.Warns[1], "已复制到剪贴板", "failed apply confirms the fallback")
+
+    ; === Streaming AI output ===
+    app := FakeApp(FakeRequest("pending"))
+    app.config.Values["AI.Stream"] := 1
+    app.http.StreamRequest := FakeStreamRequest()
+    app.http.StreamRequest.Queue.Push({State: "pending", Chunks: [StreamChunk("流式")], Status: 200, Failure: ""})
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    Assert.True(app.ai.BuildStream, "streaming setting adds the stream request flag")
+    Assert.Equal(app.http.StreamCalls, 1, "streaming setting uses the streaming transport")
+    Assert.Equal(app.aiPopup.View["Status"], "busy", "streaming starts busy")
+    Assert.True(app.aiPopup.View["Streaming"], "streaming mode is set before the first token")
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "busy", "partial answer stays busy")
+    Assert.Equal(app.aiPopup.View["Blocks"][2]["Text"], "流式", "partial answer is shown in the pending AI block")
+    Assert.True(app.aiPopup.View["Streaming"], "partial view marks continuous output")
+    Assert.Equal(app.ai.RememberCalls, 0, "partial answers are not cached")
+    app.http.StreamRequest.Queue.Push({State: "done", Chunks: [StreamChunk("答案")], Status: 200, Failure: ""})
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "ready", "completed stream shows the final view")
+    Assert.Equal(app.aiPopup.View["Blocks"][2]["Text"], "流式答案", "final stream answer contains every chunk")
+    Assert.False(app.aiPopup.View["Streaming"], "final view is no longer streaming")
+    Assert.Equal(app.ai.RememberCalls, 1, "complete stream answer is cached once")
+    Assert.Equal(app.http.StreamRequest.Aborted, 1, "completed stream transport is released")
+
+    ; When the decoder sees its terminal marker while the socket is still open,
+    ; finish immediately instead of waiting for the server to close.
+    app := FakeApp(FakeRequest("pending"))
+    app.config.Values["AI.Stream"] := 1
+    app.http.StreamRequest := FakeStreamRequest()
+    app.http.StreamRequest.Queue.Push({State: "pending", Chunks: [StreamChunk("完整")], Status: 200, Failure: ""})
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    app.ai.StreamDecoder.DoneValue := true
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "ready", "decoder completion finishes an open stream")
+    Assert.Equal(app.aiPopup.View["Blocks"][2]["Text"], "完整", "terminal stream chunk is included")
+    Assert.Equal(app.http.StreamRequest.Aborted, 1, "terminal stream closes the transport")
+
+    ; Cancelling clears partial output and releases the native request.
+    app := FakeApp(FakeRequest("pending"))
+    app.config.Values["AI.Stream"] := 1
+    app.http.StreamRequest := FakeStreamRequest()
+    app.http.StreamRequest.Queue.Push({State: "pending", Chunks: [StreamChunk("半截")], Status: 200, Failure: ""})
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Blocks"][2]["Text"], "半截", "answer visible before cancellation")
+    app.aiPopup.OnCancel.Call()
+    Assert.Equal(app.http.StreamRequest.Aborted, 1, "cancel aborts the streaming transport")
+    Assert.False(adapter._aiStream, "cancel leaves streaming mode")
+    Assert.False(app.aiPopup.Open, "cancelling an unconfirmed stream closes the popup")
+
+    ; A transport error after some text goes through the normal error view.
+    app := FakeApp(FakeRequest("pending"))
+    app.config.Values["AI.Stream"] := 1
+    app.http.StreamRequest := FakeStreamRequest()
+    app.http.StreamRequest.Queue.Push({State: "pending", Chunks: [StreamChunk("半截")], Status: 200, Failure: ""})
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    app.tasks.Fn.Call()
+    app.http.StreamRequest.Queue.Push({State: "error", Chunks: [], Status: 200,
+        Failure: Failure("auth", "fake auth", "http")})
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "error", "mid-stream failure shows the error view")
+    Assert.Equal(app.aiPopup.View["Blocks"][2]["Kind"], "error", "mid-stream failure keeps an error block")
+    Assert.False(adapter._aiStream, "failed stream leaves streaming mode")
+    Assert.Equal(app.http.StreamRequest.Aborted, 1, "failed stream transport is released")
+
+    ; A gateway that rejects streaming with 422 gets one normal request so the
+    ; answer still arrives; the failure detail is retained if that also fails.
+    app := FakeApp(FakeRequest("done", "fallback body"))
+    app.config.Values["AI.Stream"] := 1
+    app.http.StreamRequest := FakeStreamRequest()
+    app.http.StreamRequest.Queue.Push({State: "error", Chunks: [], Status: 422,
+        Failure: Failure("http_status", "HTTP 422 — stream is not supported", "http", false)})
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    app.tasks.Fn.Call()
+    Assert.Equal(app.http.StreamCalls, 1, "streaming request is attempted first")
+    Assert.Equal(app.http.StreamRequest.Aborted, 1, "rejected streaming request is released")
+    Assert.Equal(app.ai.BuildCalls, 2, "stream rejection triggers one plain rebuild")
+    Assert.False(app.ai.BuildStream, "fallback request omits the stream flag")
+    Assert.Equal(app.aiPopup.View["Status"], "busy", "fallback keeps the busy view")
+    app.tasks.Fn.Call()
+    Assert.Equal(app.aiPopup.View["Status"], "ready", "non-stream fallback can succeed")
+    Assert.Equal(app.aiPopup.View["Blocks"][2]["Text"], "答案", "fallback answer is shown")
+
+    ; === Server-side web search ===
+    app := FakeApp(FakeRequest("done"))
+    app.ai.SupportsWeb := true
+    app.config.Values["AI.WebSearch"] := 1
+    app.clipboard.Text := "今天的新闻"
+    app.ai.ParseResult := Result.Success({Text: "联网答案", Truncated: false,
+        ServerToolCalls: [Map("index", 0, "calls", [Map("type", "deepseek_web_search")])],
+        Sources: [Map("Title", "Example", "Url", "https://example.test/news")]})
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    view := app.aiPopup.View
+    Assert.Equal(app.ai.LookupCalls, 0, "default web search bypasses cache lookup")
+    Assert.True(view["WebAvailable"], "official Flash shows the web toggle")
+    Assert.True(view["WebSearch"], "web search enabled by default config")
+    Assert.True(app.ai.BuiltWebSearch, "web-enabled request reaches Build")
+    app.tasks.Fn.Call()
+    view := app.aiPopup.View
+    Assert.Equal(view["Status"], "ready", "web answer arrives")
+    Assert.Equal(view["Blocks"].Length, 3, "web answer adds a sources block")
+    Assert.Equal(view["Blocks"][3]["Kind"], "sources", "sources block follows the answer")
+    Assert.Equal(view["Blocks"][3]["Items"][1]["Title"], "Example", "sources block keeps source title")
+    Assert.Equal(app.ai.RememberCalls, 0, "web-enabled answer is not cached")
+    Assert.True(adapter._aiMessages[3].Has("server_tool_calls"), "assistant keeps raw server_tool_calls")
+    Assert.True(adapter._aiMessages[3].Has("sources"), "assistant keeps local display sources")
+    app.ai.ParseResult := Result.Success({Text: "追问答案", Truncated: false})
+    app.aiPopup.OnFollowUp.Call("继续")
+    Assert.True(app.ai.BuiltWebSearch, "follow-up keeps web enabled")
+    Assert.Equal(app.ai.BuiltMessages.Length, 4, "follow-up includes the previous web answer")
+    Assert.True(app.ai.BuiltMessages[3].Has("server_tool_calls"),
+        "follow-up history carries server_tool_calls")
+    app.tasks.Fn.Call()
+    view := app.aiPopup.View
+    Assert.Equal(view["Status"], "ready", "follow-up answer arrives")
+    Assert.Equal(view["Blocks"][3]["Kind"], "sources", "previous sources remain visible after a follow-up")
+    app.aiPopup.OnWebSearch.Call(false)
+    Assert.False(adapter._aiWebSearch, "temporary toggle turns web search off")
+    app.aiPopup.OnRegenerate.Call()
+    Assert.False(app.ai.BuiltWebSearch, "toggled-off regenerate omits server tools")
+    Assert.False(app.aiPopup.View["WebSearch"], "regenerated view reflects the temporary toggle")
+    app.aiPopup.OnCancel.Call()
+
+    ; Config off: the dialog button can still turn web on for this conversation;
+    ; the launcher's alternate mode overrides the config default for its request.
+    app := FakeApp(FakeRequest("pending"))
+    app.ai.SupportsWeb := true
+    app.config.Values["AI.WebSearch"] := 0
+    adapter := BuiltinAdapters(app)
+    adapter.AiAssistant(["先不发送"])
+    view := app.aiPopup.View
+    Assert.Equal(view["Status"], "ready", "prefilled assistant starts ready")
+    Assert.True(view["WebAvailable"], "capable backend shows the toggle")
+    Assert.False(view["WebSearch"], "default off comes from config")
+    app.aiPopup.OnWebSearch.Call(true)
+    Assert.True(adapter._aiWebSearch, "dialog button enables web for the current conversation")
+    app2 := FakeApp(FakeRequest("pending"))
+    app2.ai.SupportsWeb := true
+    app2.config.Values["AI.WebSearch"] := 0
+    adapter2 := BuiltinAdapters(app2)
+    adapter2.AiAssistant(["联网问", "send", "web"])
+    Assert.True(app2.ai.BuiltWebSearch, "launcher alternate mode overrides the config default")
+    Assert.True(app2.aiPopup.View["WebSearch"], "alternate-mode conversation starts with web on")
+    app3 := FakeApp(FakeRequest("pending"))
+    app3.config.Values["AI.WebSearch"] := 1
+    adapter3 := BuiltinAdapters(app3)
+    adapter3.AiAssistant(["不支持的端点", "send"])
+    Assert.False(app3.ai.SupportsWeb, "test fake starts without web support")
+    Assert.False(app3.aiPopup.View["WebAvailable"], "unsupported backend hides the web toggle")
+    Assert.False(app3.ai.BuiltWebSearch, "unsupported backend sends no web flag")
+
+    ; Streaming: search/read progress reaches the view, and final streaming
+    ; metadata still produces the sources block.
+    app := FakeApp(FakeRequest("pending"))
+    app.ai.SupportsWeb := true
+    app.config.Values["AI.WebSearch"] := 1
+    app.config.Values["AI.Stream"] := 1
+    app.http.StreamRequest := FakeStreamRequest()
+    app.http.StreamRequest.Queue.Push({State: "pending", Chunks: [StreamChunk("联网片段")], Status: 200, Failure: ""})
+    adapter := BuiltinAdapters(app)
+    adapter.AiAssistant(["流式问题", "send"])
+    decoder := app.ai.StreamDecoder
+    decoder.ProgressValue := "search"
+    app.tasks.Fn.Call()
+    view := app.aiPopup.View
+    Assert.Equal(view["Status"], "busy", "web streaming stays busy before completion")
+    Assert.Equal(view["WebPhase"], "search", "search progress reaches the view")
+    Assert.Equal(view["Blocks"][2]["Text"], "联网片段", "partial streamed answer remains visible")
+    decoder.ProgressValue := ""
+    decoder.Sources := [Map("Title", "Stream source", "Url", "https://stream.test/")]
+    decoder.ServerToolCalls := [Map("index", 0)]
+    decoder.DoneValue := true
+    app.tasks.Fn.Call()
+    view := app.aiPopup.View
+    Assert.Equal(view["Status"], "ready", "web stream completes")
+    Assert.Equal(view["WebPhase"], "", "completion clears search progress")
+    Assert.Equal(view["Blocks"].Length, 3, "streamed web answer adds sources")
+    Assert.Equal(view["Blocks"][3]["Kind"], "sources", "streamed sources block follows the answer")
+    Assert.True(adapter._aiMessages[3].Has("server_tool_calls"),
+        "streamed assistant keeps server_tool_calls")
+
+    ; The diagnostics snapshot keeps one structured description of the most
+    ; recent AI failure without the prompt, response, or credentials.
+    app := FakeApp(FakeRequest("error"))
+    app.ai.SupportsWeb := true
+    app.config.Values["AI.WebSearch"] := 1
+    app.config.Values["AI.BaseUrl"] := "https://api.deepseek.com"
+    adapter := BuiltinAdapters(app)
+    adapter.AiAction(["Translate"])
+    app.tasks.Fn.Call()
+    lastFailure := adapter.LastAiFailure()
+    Assert.True(IsObject(lastFailure), "AI failure summary is recorded")
+    if IsObject(lastFailure) {
+        Assert.Equal(lastFailure["Action"], "翻译", "AI failure summary names the action")
+        Assert.Equal(lastFailure["Model"], "deepseek-flash", "AI failure summary includes the model")
+        Assert.True(lastFailure["Stream"] = false, "AI failure summary records request mode")
+        Assert.True(lastFailure["Web"] = true, "AI failure summary records web mode")
+        Assert.Equal(lastFailure["Round"], 1, "AI failure summary records the round")
+        Assert.Equal(lastFailure["Stage"], "request", "AI failure summary records the stage")
+        Assert.Equal(lastFailure["Message"], "fake network", "AI failure summary keeps the error digest")
+        Assert.False(lastFailure["AutoRetried"], "non-retryable failure was not retried")
+        Assert.False(lastFailure["StreamFallback"], "non-stream request had no stream fallback")
+    }
+    Assert.False(lastFailure.Has("Prompt") or lastFailure.Has("ApiKey") or lastFailure.Has("Text"),
+        "AI failure summary excludes prompt, response, and credentials")
+    app2 := FakeApp(FakeRequest("pending"))
+    app2.ai.BuildResult := Result.FailWith("not_configured", "missing key", "ai")
+    adapter2 := BuiltinAdapters(app2)
+    adapter2.AiAction(["Translate"])
+    builtFailure := adapter2.LastAiFailure()
+    Assert.True(IsObject(builtFailure) and builtFailure["Stage"] = "build",
+        "build failure is recorded as the build stage")
+
+    ; Screenshot image context: the first question carries a text block plus
+    ; the PNG data URL; the ready view shows a context block and no paste-back.
+    imageApp := FakeApp(FakeRequest("done", "图片回答"))
+    imageAdapter := BuiltinAdapters(imageApp)
+    imageApp.ai.ParseResult := Result.Success({Text: "图片回答", Truncated: false})
+    imageClosed := FakeScreenshotAiReturn()
+    imageStarted := imageAdapter.StartScreenshotAi(
+        Map("Kind", "image", "DataUrl", "data:image/png;base64,AAAA", "Width", 420, "Height", 260),
+        imageClosed.Call.Bind(imageClosed))
+    Assert.True(imageStarted, "screenshot image AI starts")
+    Assert.Equal(imageApp.ai.BuildCalls, 0, "opening screenshot AI sends nothing yet")
+    imageView := imageApp.aiPopup.View
+    Assert.Equal(imageView["Status"], "ready", "screenshot image AI opens ready")
+    Assert.Equal(imageView["Round"], 0, "screenshot AI starts at round zero")
+    Assert.Equal(imageView["Blocks"].Length, 1, "empty screenshot chat has only its context block")
+    Assert.Equal(imageView["Blocks"][1]["Kind"], "context", "screenshot context uses the existing context block")
+    Assert.Contains(imageView["Blocks"][1]["Text"], "420×260", "context block shows screenshot dimensions")
+    Assert.Equal(imageApp.aiPopup.OnApply, "", "screenshot AI hides paste-to-original")
+    Assert.Equal(imageApp.aiPopup.Focused, 1, "screenshot AI focuses its composer")
+    imageApp.aiPopup.OnFollowUp.Call("这张图是什么意思？")
+    Assert.Equal(imageApp.ai.BuildCalls, 1, "first screenshot question builds one request")
+    Assert.Equal(imageApp.ai.BuiltMessages.Length, 2, "first screenshot request has system plus question")
+    imageContent := imageApp.ai.BuiltMessages[2]["content"]
+    Assert.True(IsObject(imageContent) and imageContent is Array, "screenshot question uses content blocks")
+    Assert.Equal(imageContent[1]["type"], "text", "question block comes first")
+    Assert.Equal(imageContent[1]["text"], "这张图是什么意思？", "question text is in first block")
+    Assert.Equal(imageContent[2]["type"], "image_url", "image block comes second")
+    Assert.Equal(imageContent[2]["image_url"]["url"], "data:image/png;base64,AAAA",
+        "image data URL is sent with the first question")
+    imageApp.tasks.Fn.Call()
+    imageReady := imageApp.aiPopup.View
+    Assert.Equal(imageReady["Status"], "ready", "screenshot image answer arrives")
+    Assert.Equal(imageReady["Blocks"].Length, 3, "screenshot answer view keeps context, ask, ai")
+    Assert.Equal(imageReady["Blocks"][1]["Kind"], "context", "context stays first in screenshot chat")
+    Assert.Equal(imageReady["Blocks"][2]["Kind"], "ask", "question follows the context")
+    Assert.Equal(imageReady["Blocks"][3]["Text"], "图片回答", "answer is displayed")
+    imageApp.aiPopup.OnFollowUp.Call("再说短一点")
+    Assert.Equal(imageApp.ai.BuiltMessages.Length, 4, "image follow-up keeps the image history")
+    Assert.True(IsObject(imageApp.ai.BuiltMessages[2]["content"]), "image remains in conversation history")
+    Assert.Equal(imageApp.ai.BuiltMessages[4]["content"], "再说短一点", "follow-up stays plain text")
+    imageApp.aiPopup.OnDismiss.Call()
+    Assert.Equal(imageClosed.Calls, 1, "closing screenshot AI calls the restore hook")
+    Assert.Equal(imageAdapter._aiImageDataUrl, "", "image context is cleared after dismissal")
+
+    ; OCR text context: edited text becomes text-only model context and is
+    ; shown as a summary; the first question remains a plain string.
+    textApp := FakeApp(FakeRequest("done", "文字回答"))
+    textAdapter := BuiltinAdapters(textApp)
+    textApp.ai.ParseResult := Result.Success({Text: "文字回答", Truncated: false})
+    textClosed := FakeScreenshotAiReturn()
+    textStarted := textAdapter.StartScreenshotAi(
+        Map("Kind", "ocr", "Text", "第一行`n第二行", "Edited", true),
+        textClosed.Call.Bind(textClosed))
+    Assert.True(textStarted, "screenshot OCR-text AI starts")
+    textView := textApp.aiPopup.View
+    Assert.Equal(textView["Blocks"].Length, 1, "OCR text chat starts with one context block")
+    Assert.Contains(textView["Blocks"][1]["Text"], "已编辑", "OCR context marks an edited text")
+    Assert.Contains(textView["Blocks"][1]["Text"], "第一行", "OCR context previews the edited text")
+    Assert.Equal(textApp.aiPopup.OnApply, "", "OCR text AI also hides paste-to-original")
+    Assert.Equal(textApp.ai.BuildCalls, 0, "OCR text AI does not send before the user")
+    textApp.aiPopup.OnFollowUp.Call("请总结")
+    Assert.Equal(textApp.ai.BuildCalls, 1, "OCR text question builds a request")
+    Assert.True(not IsObject(textApp.ai.BuiltMessages[2]["content"]),
+        "OCR text question is plain string content")
+    Assert.Equal(textApp.ai.BuiltMessages[2]["content"], "请总结", "OCR user question is unchanged")
+    Assert.Contains(textApp.ai.BuiltMessages[1]["content"], "第一行`n第二行",
+        "edited OCR text is included in the system context")
+    Assert.False(textApp.ai.SupportsWeb, "fake web support remains disabled")
+    textApp.aiPopup.OnDismiss.Call()
+    Assert.Equal(textClosed.Calls, 1, "closing OCR text AI calls its restore hook")
+
+    ; A normal action after a screenshot AI conversation restores its normal
+    ; handlers (including paste-to-original) and its context is not retained.
+    restoredApp := FakeApp(FakeRequest("done", "回答"))
+    restoredAdapter := BuiltinAdapters(restoredApp)
+    restoredClosed := FakeScreenshotAiReturn()
+    restoredAdapter.StartScreenshotAi(
+        Map("Kind", "image", "DataUrl", "data:image/png;base64,AAAA", "Width", 10, "Height", 10),
+        restoredClosed.Call.Bind(restoredClosed))
+    restoredApp.aiPopup.OnDismiss.Call()
+    restoredAdapter.AiAction(["Translate"])
+    Assert.True(IsObject(restoredApp.aiPopup.OnApply), "normal action restores paste-to-original handler")
+    Assert.Equal(restoredAdapter._aiContextSummary, "", "normal action has no screenshot context")
+    Assert.False(restoredApp.aiPopup.View["Blocks"][1]["Kind"] = "context",
+        "normal action view has no screenshot context block")
 
     Assert.Done()
 }

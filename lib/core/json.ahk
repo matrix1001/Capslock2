@@ -12,6 +12,8 @@ class Json {
     ; Serializes Maps, Arrays and scalars. Non-ASCII characters are kept as-is:
     ; callers send the result as UTF-8 bytes, which is what JSON expects.
     static Stringify(value) {
+        if (value is JsonBoolean)
+            return value.Value ? "true" : "false"
         if IsObject(value) {
             if (value is Array) {
                 out := "["
@@ -59,5 +61,15 @@ class Json {
             }
         }
         return out . Chr(34)
+    }
+}
+
+; AHK has no distinct Boolean type (true is just the integer 1), so JSON
+; writers need an explicit marker for fields where the protocol requires a
+; JSON boolean rather than a number.
+class JsonBoolean {
+    Value := false
+    __New(value := true) {
+        this.Value := value ? true : false
     }
 }

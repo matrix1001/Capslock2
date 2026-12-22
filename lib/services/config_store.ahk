@@ -323,20 +323,44 @@ class ConfigStore {
     ; Copies the current file to `<path>.bak`, rotating an existing .bak to a
     ; timestamped copy. Returns Result: callers must not overwrite the config
     ; when the safety net cannot be written.
-    Backup() {
+    Backup(rotate := true) {
         if not FileExist(this._path)
             return Result.Success("")
         bak := this._path . ".bak"
         try {
             ; Keep the previous good backup instead of overwriting it with a
             ; freshly-initialized (possibly empty) file.
-            if FileExist(bak)
+            if rotate and FileExist(bak)
                 FileCopy(bak, bak . "." . FormatTime(, "yyyyMMdd-HHmmss"), 1)
             FileCopy(this._path, bak, 1)
         } catch as e {
             return Result.FailWith("backup_failed", e.Message, this._path)
         }
         return Result.Success(bak)
+    }
+
+    ; Restores the previous saved file. The current config is moved aside
+    ; rather than silently lost; callers reload the store afterwards.
+    RestoreBackup() {
+        bak := this._path . ".bak"
+        if not FileExist(bak)
+            return Result.FailWith("no_backup", Strings.T("没有可恢复的配置备份"), this._path)
+        try {
+            if FileExist(this._path) {
+                stamp := FormatTime(, "yyyyMMdd-HHmmss")
+                saved := this._path . ".before-restore-" . stamp
+                index := 1
+                while FileExist(saved) {
+                    index += 1
+                    saved := this._path . ".before-restore-" . stamp . "-" . index
+                }
+                FileCopy(this._path, saved, 1)
+            }
+            FileCopy(bak, this._path, 1)
+        } catch as e {
+            return Result.FailWith("restore_backup_failed", e.Message, this._path)
+        }
+        return Result.Success(this._path)
     }
 
     ; === Save ===
@@ -379,9 +403,19 @@ class ConfigStore {
         }
     }
 
-    Save() {
+    Save(backupPrevious := true) {
         if this._refuseWrite
             return Result.FailWith("config_readonly", Strings.T("配置只读（版本更新或读取失败），未保存"), this._path)
+        if (backupPrevious and FileExist(this._path)) {
+            try fileSize := FileGetSize(this._path)
+            catch
+                fileSize := 0
+            if (fileSize > 0) {
+                backup := this.Backup(false)
+                if not backup.Ok
+                    return Result.FailWith("backup_failed", Strings.T("保存前备份失败：") . backup.Failure.Message, this._path)
+            }
+        }
         return this._WriteLines(this.Serialize(), this._path)
     }
 

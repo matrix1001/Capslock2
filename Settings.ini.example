@@ -36,9 +36,11 @@ Enabled=0
 MaxInputChars=4000
 MaxTokens=800
 MaxTurns=5
-Model=deepseek-chat
+Model=deepseek-flash
 PromptHistory=
+Stream=1
 Timeout=60
+WebSearch=1
 
 [AI.Action.Translate]
 Enabled=1

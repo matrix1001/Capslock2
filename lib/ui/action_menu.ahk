@@ -24,6 +24,7 @@ class ActionMenu {
     _hotkeys := ""
     _tasks := ""
     _gui := ""
+    _frameBorder := ""
     _actions := []
     _onChoose := ""
     _rows := []
@@ -102,7 +103,7 @@ class ActionMenu {
         g.MarginY := 0
 
         chipSize := Round(22 * scale)
-        g.SetFont("s8 bold cFFFFFF", UiTheme.Font)
+        g.SetFont("s8 bold c" . UiTheme.OnAccent, UiTheme.Font)
         chip := g.Add("Text", Format("x{} y{} w{} h{} +0x200 +0x1 +0x80 Background{}", pad, top + (headerH - chipSize) // 2, chipSize, chipSize, UiTheme.Accent), "AI")
         this._RoundControl(chip, chipSize, chipSize, Round(5 * scale))
         titleX := pad + chipSize + Round(8 * scale)
@@ -190,9 +191,10 @@ class ActionMenu {
             posY := workBottom - height - margin
         posY := Max(workTop + margin, posY)
 
+        this._frameBorder := UiFrameBorder(g, width, height, 0, UiTheme.Divider)
         g.Show(Format("NoActivate x{} y{} w{} h{}", posX, posY, width, height))
         UiDragSet(g.Hwnd, 0, 0, width - pad - closeW - Round(8 * scale), top + headerH)
-        WinSetRegion("0-0 w" . width . " h" . height . " r" . Round(12 * scale) . "-" . Round(12 * scale), g.Hwnd)
+        UiSurface.Round(g.Hwnd, width, height, Round(12 * scale))
 
         this._gui := g
         this._hotkeys.TempBind("$Esc", this._Escape.Bind(this))
@@ -467,6 +469,7 @@ class ActionMenu {
         this._promptRow := ""
         this._thumb := ""
         this._divider := ""
+        this._frameBorder := ""
         this._hover := -1
         this._scroll := 0
     }

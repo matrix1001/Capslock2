@@ -26,6 +26,10 @@ class AiService {
 
     Enabled() => this._config.Get("AI", "Enabled") = 1
 
+    ; Kept behind the service so adapter unit tests can supply a lightweight
+    ; decoder without linking the entire AI service module.
+    NewStreamDecoder() => AiStreamDecoder()
+
     ; The seven seeded actions. Users can delete or add sections; this list is
     ; only used for defaults, templates and the "restore" button.
     static DefaultActions() {
@@ -294,7 +298,7 @@ class AiService {
                 return override
         }
         model := Trim(this._config.Get("AI", "Model") . "")
-        return (model != "") ? model : "deepseek-chat"
+        return (model != "") ? model : "deepseek-flash"
     }
 
     _ActionMaxTokens(action) {
@@ -312,10 +316,68 @@ class AiService {
         return ""
     }
 
+    SupportsWebSearch(action := "") {
+        endpoint := AiService.ResolveEndpoint(this._config.Get("AI", "BaseUrl"))
+        if not endpoint.Ok
+            return false
+        url := endpoint.Value
+        if not AiService.IsOfficialDeepSeek(url)
+            return false
+        model := AiService.EffectiveModel(this._ActionModel(action), url)
+        return StrLower(model) = "deepseek-flash"
+    }
+
+    ActionModelName(action := "") {
+        endpoint := AiService.ResolveEndpoint(this._config.Get("AI", "BaseUrl"))
+        model := this._ActionModel(action)
+        if endpoint.Ok
+            return AiService.EffectiveModel(model, endpoint.Value)
+        return model
+    }
+
+    ; Chat history may carry local UI metadata (for example citation titles).
+    ; Only API-visible fields are put on the wire.
+    static WireMessages(messages) {
+        wire := []
+        for message in messages {
+            if not IsObject(message) or not message.Has("role") or not message.Has("content")
+                continue
+            item := Map("role", message["role"], "content", message["content"])
+            if message.Has("name")
+                item["name"] := message["name"]
+            if (message.Has("server_tool_calls") and IsObject(message["server_tool_calls"])
+                and message["server_tool_calls"] is Array and message["server_tool_calls"].Length > 0)
+                item["server_tool_calls"] := message["server_tool_calls"]
+            wire.Push(item)
+        }
+        return wire
+    }
+
+    ; A message's content is either a plain string or an OpenAI-compatible
+    ; content-block array. User-facing text and MaxInputChars only count the
+    ; text blocks; image data is never measured as prompt text.
+    static MessageText(content) {
+        if not IsObject(content)
+            return content
+        if not (content is Array)
+            return ""
+        text := ""
+        for block in content {
+            if not IsObject(block) or not block.Has("type") or not block.Has("text")
+                continue
+            if block["type"] != "text"
+                continue
+            if (text != "")
+                text .= "`n"
+            text .= block["text"]
+        }
+        return text
+    }
+
     ; Returns Result{Url, Headers, Body, Proxy, PlainHttpWarning}. messages is
     ; the full chat history (system, user, assistant, ...). Each user message
     ; is capped by MaxInputChars; system prompts and previous answers are not.
-    Build(messages, action := "") {
+    Build(messages, action := "", stream := false, webSearch := false) {
         if not this.Enabled()
             return Result.FailWith("not_configured", Strings.T("AI 未启用（设置 → AI）"), "ai")
 
@@ -330,7 +392,7 @@ class AiService {
             if (message["role"] != "user")
                 continue
             userCount += 1
-            bodyText := Trim(message["content"])
+            bodyText := Trim(AiService.MessageText(message["content"]))
             if (bodyText = "")
                 return Result.FailWith("empty", Strings.T("没有可发送的内容"), "ai")
             if (StrLen(bodyText) > maxChars)
@@ -349,7 +411,7 @@ class AiService {
         if (apiKey = "" and not isLoopback)
             return Result.FailWith("not_configured", Strings.T("AI 缺少 API Key（设置 → AI）"), "ai")
 
-        model := this._ActionModel(action)
+        model := AiService.EffectiveModel(this._ActionModel(action), url)
 
         headers := Map(
             "Content-Type", "application/json; charset=utf-8",
@@ -360,12 +422,21 @@ class AiService {
 
         payload := Map(
             "model", model,
-            "messages", messages,
+            "messages", AiService.WireMessages(messages),
             "max_tokens", this._ActionMaxTokens(action)
         )
+        if AiService.IsOfficialDeepSeek(url)
+            payload["thinking"] := Map("type", "disabled")
+        if (webSearch and StrLower(model) = "deepseek-flash" and AiService.IsOfficialDeepSeek(url))
+            payload["tools"] := [
+                Map("type", "deepseek_web_search"),
+                Map("type", "deepseek_read_url")
+            ]
         temperature := this._ActionTemperature(action)
         if (temperature != "")
             payload["temperature"] := temperature
+        if stream
+            payload["stream"] := JsonBoolean(true)
 
         plainHttpWarning := false
         if (AiService.IsPlainHttp(url) and not isLoopback and not this._plainHttpWarned) {
@@ -383,7 +454,9 @@ class AiService {
     }
 
     ; Returns Result{Text, Truncated}.
-    Parse(bodyText) {
+    Parse(bodyText) => AiService.ParseBody(bodyText)
+
+    static ParseBody(bodyText) {
         parsed := Json.Parse(bodyText)
         if not parsed.Ok
             return Result.FailWith("parse", Strings.T("无法解析 AI 响应"), "ai")
@@ -398,6 +471,8 @@ class AiService {
         content := ""
         finish := ""
         reasoning := ""
+        serverToolCalls := []
+        annotations := []
         if data.Has("choices") and IsObject(data["choices"]) and data["choices"].Length >= 1 {
             choice := data["choices"][1]
             if IsObject(choice) {
@@ -409,6 +484,10 @@ class AiService {
                         content := message["content"]
                     if message.Has("reasoning_content")
                         reasoning := message["reasoning_content"]
+                    if message.Has("server_tool_calls") and IsObject(message["server_tool_calls"])
+                        serverToolCalls := message["server_tool_calls"]
+                    if message.Has("annotations") and IsObject(message["annotations"])
+                        annotations := message["annotations"]
                 }
             }
         }
@@ -425,7 +504,39 @@ class AiService {
         ; (or ignore max_tokens). The answer is still cut here, so report it.
         truncated := (finish = "length") or (StrLen(stripped) > AiService.MaxOutputChars)
         cleaned := TextUtil.Truncate(stripped, AiService.MaxOutputChars)
-        return Result.Success({Text: cleaned, Truncated: truncated})
+        return Result.Success({
+            Text: cleaned,
+            Truncated: truncated,
+            ServerToolCalls: serverToolCalls,
+            Sources: AiService.SourcesFromAnnotations(annotations)
+        })
+    }
+
+    static SourcesFromAnnotations(annotations) {
+        sources := []
+        if not IsObject(annotations) or not (annotations is Array)
+            return sources
+        seen := Map()
+        for annotation in annotations {
+            if not IsObject(annotation)
+                continue
+            cite := annotation
+            if annotation.Has("url_citation") and IsObject(annotation["url_citation"])
+                cite := annotation["url_citation"]
+            url := ""
+            if cite.Has("url") and IsObject(cite["url"]) = false
+                url := Trim("" . cite["url"])
+            if (url = "" or seen.Has(url))
+                continue
+            seen[url] := true
+            title := ""
+            if cite.Has("title") and IsObject(cite["title"]) = false
+                title := Trim("" . cite["title"])
+            if (title = "")
+                title := url
+            sources.Push(Map("Title", title, "Url", url))
+        }
+        return sources
     }
 
     static ErrorMessage(errorValue) {
@@ -473,6 +584,24 @@ class AiService {
                 return false
         }
         return true
+    }
+
+    static IsOfficialDeepSeek(url) {
+        if not RegExMatch(url, "i)^https?://(\[[^\]]+\]|[^/:?#]+)", &m)
+            return false
+        return StrLower(RTrim(m[1], ".")) = "api.deepseek.com"
+    }
+
+    static EffectiveModel(model, url) {
+        model := Trim("" . model)
+        if (model = "")
+            model := "deepseek-flash"
+        if (AiService.IsOfficialDeepSeek(url)) {
+            lower := StrLower(model)
+            if (lower = "deepseek-chat" or lower = "deepseek-reasoner")
+                return "deepseek-flash"
+        }
+        return model
     }
 
     ; Accepts "api.example.com/v1", "https://api.example.com/" and returns the
@@ -564,9 +693,7 @@ class AiService {
         apiKey := Trim(apiKey)
         if (apiKey = "" and not isLoopback)
             return Result.FailWith("not_configured", Strings.T("AI 缺少 API Key（设置 → AI）"), "ai")
-        model := Trim(model)
-        if (model = "")
-            model := "deepseek-chat"
+        model := AiService.EffectiveModel(model, url)
 
         headers := Map(
             "Content-Type", "application/json; charset=utf-8",
@@ -580,6 +707,8 @@ class AiService {
             "messages", [Map("role", "user", "content", "ping")],
             "max_tokens", 1
         )
+        if AiService.IsOfficialDeepSeek(url)
+            payload["thinking"] := Map("type", "disabled")
         return Result.Success({
             Url: url,
             Headers: headers,
@@ -623,5 +752,237 @@ class AiService {
         if not (data["choices"] is Array) or data["choices"].Length < 1
             return Result.FailWith("parse", Strings.T("无法解析 AI 响应"), "ai")
         return Result.Success("")
+    }
+}
+
+; Incremental OpenAI-compatible SSE decoder. Feed() accepts arbitrary raw byte
+; slices (a UTF-8 character or an SSE line may be split across slices). The
+; decoder also accepts a non-stream JSON body from compatible servers that
+; ignore the stream flag, then defers to AiService.ParseBody.
+class AiStreamDecoder {
+    _buffer := ""
+    _len := 0
+    _mode := ""
+    _eventLines := []
+    _answer := ""
+    _reasoning := ""
+    _finishReason := ""
+    _providerError := ""
+    _parseError := false
+    _done := false
+    _serverToolCalls := []
+    _annotations := []
+    _progressKind := ""
+
+    __New() {
+        this._buffer := Buffer(4096, 0)
+    }
+
+    Mode() => this._mode
+    Answer() => this._answer
+    Progress() => this._progressKind
+    Done() => this._done
+    Failed() => this._parseError or this._providerError != ""
+
+    Feed(sourcePtr, length) {
+        if (length <= 0 or this._done or this.Failed())
+            return
+        this._Append(sourcePtr, length)
+        if (this._mode = "")
+            this._DetectMode()
+        if (this._mode = "sse")
+            this._ConsumeLines(false)
+    }
+
+    _Append(sourcePtr, length) {
+        needed := this._len + length
+        if (needed > this._buffer.Size) {
+            capacity := Max(this._buffer.Size * 2, needed + 1024)
+            grown := Buffer(capacity, 0)
+            if (this._len > 0)
+                DllCall("kernel32\RtlMoveMemory", "Ptr", grown.Ptr, "Ptr", this._buffer.Ptr, "UPtr", this._len)
+            this._buffer := grown
+        }
+        DllCall("kernel32\RtlMoveMemory", "Ptr", this._buffer.Ptr + this._len, "Ptr", sourcePtr, "UPtr", length)
+        this._len += length
+    }
+
+    _DetectMode() {
+        position := 0
+        if (this._len >= 3 and NumGet(this._buffer, 0, "UChar") = 0xEF
+            and NumGet(this._buffer, 1, "UChar") = 0xBB
+            and NumGet(this._buffer, 2, "UChar") = 0xBF)
+            position := 3
+        while (position < this._len) {
+            byteValue := NumGet(this._buffer, position, "UChar")
+            if (byteValue != 9 and byteValue != 10 and byteValue != 13 and byteValue != 32)
+                break
+            position += 1
+        }
+        if (position >= this._len)
+            return
+        byteValue := NumGet(this._buffer, position, "UChar")
+        this._mode := (byteValue = 0x7B or byteValue = 0x5B) ? "json" : "sse"
+    }
+
+    _FindLf(start) {
+        position := start
+        while (position < this._len) {
+            if (NumGet(this._buffer, position, "UChar") = 10)
+                return position
+            position += 1
+        }
+        return -1
+    }
+
+    _ConsumeLines(final) {
+        position := 0
+        while (not this._done and not this.Failed()) {
+            lineFeed := this._FindLf(position)
+            if (lineFeed < 0)
+                break
+            lineLength := lineFeed - position
+            if (lineLength > 0 and NumGet(this._buffer, position + lineLength - 1, "UChar") = 13)
+                lineLength -= 1
+            if (lineLength > 0) {
+                line := StrGet(this._buffer.Ptr + position, lineLength, "UTF-8")
+                this._ProcessLine(line)
+            } else {
+                this._DispatchEvent()
+            }
+            position := lineFeed + 1
+        }
+        if (this._done or this.Failed()) {
+            this._len := 0
+            return
+        }
+        if (final and position < this._len) {
+            lineLength := this._len - position
+            if (lineLength > 0 and NumGet(this._buffer, position + lineLength - 1, "UChar") = 13)
+                lineLength -= 1
+            if (lineLength > 0) {
+                line := StrGet(this._buffer.Ptr + position, lineLength, "UTF-8")
+                this._ProcessLine(line)
+            }
+            position := this._len
+        }
+        remaining := this._len - position
+        if (remaining > 0 and position > 0)
+            DllCall("kernel32\RtlMoveMemory", "Ptr", this._buffer.Ptr, "Ptr", this._buffer.Ptr + position, "UPtr", remaining)
+        this._len := remaining
+        if final and not this._done and not this.Failed()
+            this._DispatchEvent()
+    }
+
+    _ProcessLine(line) {
+        if (line = "" or SubStr(line, 1, 1) = ":")
+            return
+        colon := InStr(line, ":")
+        field := colon ? SubStr(line, 1, colon - 1) : line
+        value := colon ? SubStr(line, colon + 1) : ""
+        if (SubStr(value, 1, 1) = " ")
+            value := SubStr(value, 2)
+        if (field = "data")
+            this._eventLines.Push(value)
+    }
+
+    _DispatchEvent() {
+        if (this._eventLines.Length = 0 or this._done or this.Failed())
+            return
+        payload := this._eventLines[1]
+        loop this._eventLines.Length - 1
+            payload .= "`n" . this._eventLines[A_Index + 1]
+        this._eventLines := []
+        if (Trim(payload) = "[DONE]") {
+            this._done := true
+            return
+        }
+        parsed := Json.Parse(payload)
+        if not parsed.Ok or not IsObject(parsed.Value) {
+            this._parseError := true
+            return
+        }
+        data := parsed.Value
+        if not (data is Map) {
+            this._parseError := true
+            return
+        }
+        if data.Has("error") {
+            this._providerError := AiService.ErrorMessage(data["error"])
+            return
+        }
+        if not data.Has("choices") or not IsObject(data["choices"]) or not (data["choices"] is Array)
+            return
+        choices := data["choices"]
+        if (choices.Length < 1 or not IsObject(choices[1]))
+            return
+        choice := choices[1]
+        if choice.Has("server_tool_event") and IsObject(choice["server_tool_event"])
+            this._AcceptServerToolEvent(choice["server_tool_event"])
+        if choice.Has("finish_reason") and choice["finish_reason"] != "" and choice["finish_reason"] != 0
+            this._finishReason := choice["finish_reason"] . ""
+        if not choice.Has("delta") or not IsObject(choice["delta"])
+            return
+        delta := choice["delta"]
+        if delta.Has("content") and IsObject(delta["content"]) = false and delta["content"] != "" {
+            this._answer .= delta["content"]
+            this._progressKind := ""
+        }
+        if delta.Has("reasoning_content") and IsObject(delta["reasoning_content"]) = false
+            this._reasoning .= delta["reasoning_content"]
+        if delta.Has("annotations") and IsObject(delta["annotations"])
+            this._annotations := delta["annotations"]
+        if delta.Has("server_tool_calls") and IsObject(delta["server_tool_calls"])
+            this._serverToolCalls := delta["server_tool_calls"]
+    }
+
+    _AcceptServerToolEvent(event) {
+        eventType := event.Has("type") ? event["type"] : ""
+        if (eventType != "call_started")
+            return
+        call := event.Has("call") and IsObject(event["call"]) ? event["call"] : ""
+        action := ""
+        if IsObject(call) and call.Has("action") and IsObject(call["action"])
+            action := call["action"]
+        actionType := ""
+        if IsObject(action) and action.Has("type")
+            actionType := "" . action["type"]
+        if (actionType = "search")
+            this._progressKind := "search"
+        else
+            this._progressKind := "read"
+    }
+
+    Finish() {
+        if (this._mode = "")
+            this._DetectMode()
+        if (this._mode = "json") {
+            ; Servers may prepend whitespace or a UTF-8 BOM even when not SSE.
+            raw := StrGet(this._buffer.Ptr, this._len, "UTF-8")
+            raw := Trim(raw, "`r`n`t ")
+            if (SubStr(raw, 1, 1) = Chr(0xFEFF))
+                raw := SubStr(raw, 2)
+            return AiService.ParseBody(raw)
+        }
+        this._ConsumeLines(true)
+        if (this._providerError != "")
+            return Result.FailWith("provider", Strings.T("服务端错误：") . this._providerError, "ai")
+        if this._parseError
+            return Result.FailWith("parse", Strings.T("无法解析 AI 响应"), "ai")
+        content := Trim(this._answer)
+        if (content = "") {
+            if (Trim(this._reasoning) != "")
+                return Result.FailWith("empty", Strings.T("模型只返回了推理内容，可调大最大输出 tokens"), "ai")
+            return Result.FailWith("empty", Strings.T("模型没有返回内容"), "ai")
+        }
+        stripped := AiService.StripFences(content)
+        truncated := (this._finishReason = "length") or (StrLen(stripped) > AiService.MaxOutputChars)
+        cleaned := TextUtil.Truncate(stripped, AiService.MaxOutputChars)
+        return Result.Success({
+            Text: cleaned,
+            Truncated: truncated,
+            ServerToolCalls: this._serverToolCalls,
+            Sources: AiService.SourcesFromAnnotations(this._annotations)
+        })
     }
 }

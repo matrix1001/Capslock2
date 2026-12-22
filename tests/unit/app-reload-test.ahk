@@ -23,6 +23,12 @@ TestMain() {
     instance.Start(configPath)
     InstallHarnessErrorHandler()
     Assert.Equal(capture.Errors.Length, 0, "start reported no errors")
+    guideText := instance._FirstRunGuideText()
+    Assert.Contains(guideText, "Caps + Space", "first-run guide introduces the launcher")
+    Assert.Contains(guideText, "AI", "first-run guide explains optional AI")
+    upgradeText := instance._UpgradeHighlightsText()
+    Assert.Contains(upgradeText, "Ctrl+Shift+Enter", "upgrade highlights announce paste-back")
+    Assert.Contains(upgradeText, "Caps+Alt+Space", "upgrade highlights announce the recommended keymap")
 
     Assert.Equal(instance.config.Get("Basic", "StartUp"), 0, "test config loaded")
     Assert.Equal(instance.config.Get("Basic", "SettingMonitor"), 1, "settings monitor on")

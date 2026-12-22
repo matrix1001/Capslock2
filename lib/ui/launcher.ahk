@@ -13,9 +13,16 @@ class LauncherUi {
     static BottomPad := 12
     static EmptyHeight := 86
     static CacheMs := 300000
+    static AppCacheVersion := 1
+    static AppsRefreshDelayMs := 40
+    static AppsRefreshAfterCloseMs := 150
 
     static _apps := []
     static _appsTick := 0
+    static _appsVersion := 0
+    static _scanJob := ""
+    static _scanCallbacks := []
+    static _scanCachePath := ""
     static _iconCache := Map()
     static ScreenReaderOverride := -1
 
@@ -45,7 +52,11 @@ class LauncherUi {
     _chatEditH := 0
     _chatChrome := ""
     _chatMotion := ""
-    _chatIntroActive := false
+    _chatFadeMode := false
+    _chatFadeApplied := false
+    _chatEscPending := false
+    _chatInputOverlay := ""
+    _chatInputOverlayBitmap := 0
     _commands := ""
     _input := ""
     _hotkeys := ""
@@ -128,6 +139,7 @@ class LauncherUi {
     _borderLeft := ""
     _borderRight := ""
     _borderThickness := 1
+    _frameBorder := ""
     _lastMx := -1
     _lastMy := -1
     _headerHoverIndex := -1
@@ -137,8 +149,12 @@ class LauncherUi {
     _actionReturnSelected := 0
     _actionReturnScroll := 0
     _recentFiles := []
+    _appCachePath := ""
+    _sourceExe := ""
+    _catalogAppsVersion := 0
+    _deferAppsRefresh := false
 
-    __New(tasks, config, reporter, registry, keymap, windowSvc, managedSvc, aiSvc, commands, inputSvc, hotkeys, onSaved, fileIndex := "", clipboardHistory := "", aiPopup := "") {
+    __New(tasks, config, reporter, registry, keymap, windowSvc, managedSvc, aiSvc, commands, inputSvc, hotkeys, onSaved, fileIndex := "", clipboardHistory := "", aiPopup := "", appCachePath := "") {
         this._tasks := tasks
         this._config := config
         this._reporter := reporter
@@ -154,20 +170,110 @@ class LauncherUi {
         this._fileIndex := fileIndex
         this._clipboardHistory := clipboardHistory
         this._aiPopup := aiPopup
+        this._appCachePath := appCachePath
         this._keyHandler := this._OnKeyDown.Bind(this)
         this._ctxHandler := this._OnContextMenu.Bind(this)
         this._moveHandler := this._OnExitSizeMove.Bind(this)
         this._hoverHandler := this._OnMouseMove.Bind(this)
     }
 
-    static PrewarmApps() {
-        LauncherUi._apps := LauncherAppScanner.Scan()
+    static PrewarmApps(cachePath := "") {
+        apps := LauncherAppScanner.Scan()
+        LauncherUi._apps := apps
         LauncherUi._appsTick := A_TickCount
+        LauncherUi._appsVersion += 1
+        if (cachePath != "")
+            LauncherUi.SaveAppsCache(cachePath, apps)
     }
 
-    static AppsCached() {
-        if (LauncherUi._appsTick = 0 or (A_TickCount - LauncherUi._appsTick) > LauncherUi.CacheMs) {
-            try LauncherUi.PrewarmApps()
+    ; Snapshot for the first frame: never scan synchronously here. A disk cache
+    ; is validated on load; its age sets _appsTick so stale data is shown now
+    ; and refreshed after the window has painted.
+    static AppsSnapshot(cachePath := "") {
+        if (LauncherUi._appsTick = 0 and cachePath != "")
+            LauncherUi.LoadAppsCache(cachePath)
+        return LauncherUi._apps
+    }
+
+    static AppsNeedRefresh() {
+        return LauncherUi._appsTick = 0 or (A_TickCount - LauncherUi._appsTick) > LauncherUi.CacheMs
+    }
+
+    static AppsCacheValid(apps) {
+        if not IsObject(apps) or not (apps is Array)
+            return false
+        fields := ["Title", "LaunchKind", "LaunchPath", "ExePath", "Args", "IconSource", "Id"]
+        for appRow in apps {
+            if not IsObject(appRow) or not (appRow is Map)
+                return false
+            for field in fields
+                if not appRow.Has(field)
+                    return false
+            if not appRow.Has("Keywords") or not (appRow["Keywords"] is Array)
+                return false
+        }
+        return true
+    }
+
+    static LoadAppsCache(path) {
+        if (path = "" or not FileExist(path))
+            return false
+        try {
+            parsed := Json.Parse(FileRead(path, "UTF-8"))
+            if not parsed.Ok or not IsObject(parsed.Value) or not (parsed.Value is Map)
+                return false
+            data := parsed.Value
+            if not data.Has("Version") or data["Version"] != LauncherUi.AppCacheVersion
+                return false
+            if not data.Has("Apps") or not LauncherUi.AppsCacheValid(data["Apps"])
+                return false
+            ageMs := 0
+            try {
+                ageSeconds := DateDiff("Seconds", FileGetTime(path, "M"), A_Now)
+                if (ageSeconds > 0)
+                    ageMs := ageSeconds * 1000
+            } catch {
+            }
+            LauncherUi._apps := data["Apps"]
+            LauncherUi._appsTick := A_TickCount - ageMs
+            LauncherUi._appsVersion += 1
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static SaveAppsCache(path, apps) {
+        if (path = "" or not LauncherUi.AppsCacheValid(apps))
+            return false
+        temp := path . ".tmp"
+        try {
+            SplitPath(path, , &dir)
+            if (dir != "" and not DirExist(dir))
+                DirCreate(dir)
+            if FileExist(temp)
+                FileDelete(temp)
+            handle := FileOpen(temp, "w", "UTF-8-RAW")
+            if not IsObject(handle)
+                throw Error("cannot open " . temp)
+            handle.Write(Json.Stringify(Map("Version", LauncherUi.AppCacheVersion, "Apps", apps)))
+            handle.Close()
+            FileMove(temp, path, 1)
+            return true
+        } catch {
+            try {
+                if FileExist(temp)
+                    FileDelete(temp)
+            }
+            return false
+        }
+    }
+
+    static AppsCached(cachePath := "") {
+        if (LauncherUi._appsTick = 0 and cachePath != "")
+            LauncherUi.LoadAppsCache(cachePath)
+        if LauncherUi.AppsNeedRefresh() {
+            try LauncherUi.PrewarmApps(cachePath)
             catch as e {
                 if not IsObject(LauncherUi._apps)
                     LauncherUi._apps := []
@@ -175,6 +281,41 @@ class LauncherUi {
             }
         }
         return LauncherUi._apps
+    }
+
+    ; One chunked scan can serve both the startup prewarm and an open launcher.
+    ; Callers are notified after the result is installed and persisted.
+    static RefreshAppsAsync(tasks, cachePath, onDone := "") {
+        if not IsObject(tasks)
+            return false
+        if IsObject(LauncherUi._scanJob) {
+            if IsObject(onDone)
+                LauncherUi._scanCallbacks.Push(onDone)
+            return true
+        }
+        LauncherUi._scanCallbacks := IsObject(onDone) ? [onDone] : []
+        LauncherUi._scanCachePath := cachePath
+        LauncherUi._scanJob := LauncherAppScanJob(tasks,
+            (apps, errorMessage) => LauncherUi._FinishAppsScan(apps, errorMessage))
+        LauncherUi._scanJob.Start()
+        return true
+    }
+
+    static _FinishAppsScan(apps, errorMessage) {
+        callbacks := LauncherUi._scanCallbacks
+        cachePath := LauncherUi._scanCachePath
+        LauncherUi._scanJob := ""
+        LauncherUi._scanCallbacks := []
+        LauncherUi._scanCachePath := ""
+        if (errorMessage = "") {
+            LauncherUi._apps := apps
+            LauncherUi._appsTick := A_TickCount
+            LauncherUi._appsVersion += 1
+            if (cachePath != "")
+                LauncherUi.SaveAppsCache(cachePath, apps)
+        }
+        for callback in callbacks
+            try callback.Call(errorMessage = "", errorMessage)
     }
 
     Show(hidden := false) {
@@ -188,9 +329,13 @@ class LauncherUi {
         }
     }
 
+    IsOpen() => IsObject(this._gui)
+
     _Show(hidden := false) {
         if IsObject(this._gui)
             this._Close(false)
+        if IsObject(this._tasks)
+            this._tasks.Cancel("launcher.appsRefresh")
         this._prevHwnd := WinExist("A")
         this._input.ReleaseForInput()
         this._hiddenMode := hidden
@@ -209,10 +354,13 @@ class LauncherUi {
         this._scroll := 0
         this._actionParent := ""
         this._actionReturnQuery := ""
+        this._deferAppsRefresh := false
         sourceExe := this._window.ActiveExe()
+        this._sourceExe := sourceExe
         this._catalog := LauncherCatalog(this._commands, this._config, this._window,
             this._keymap, this._managed, this._ai, this._input, this._pins, this._recent)
-        this._catalogMap := this._catalog.Build(LauncherUi.AppsCached(), sourceExe)
+        this._catalogMap := this._catalog.Build(LauncherUi.AppsSnapshot(this._appCachePath), sourceExe)
+        this._catalogAppsVersion := LauncherUi._appsVersion
         this._results := this._HomeRows()
         this._canvasIcons := Map()
         this._canvasPaintCount := 0
@@ -220,6 +368,45 @@ class LauncherUi {
         this._BuildUi()
         if IsObject(this._fileIndex) and IsObject(this._tasks)
             this._tasks.Every("launcher.indexHint", 300, this._UpdateFooter.Bind(this))
+        if LauncherUi.AppsNeedRefresh() and IsObject(this._tasks) {
+            if (LauncherUi._apps.Length > 0) {
+                ; Keep the stale snapshot usable for this open. The first Shell
+                ; enumeration still has an irreducible COM warm-up cost; do it
+                ; after the launcher closes instead of pausing keyboard input.
+                this._deferAppsRefresh := true
+            } else {
+                this._tasks.After("launcher.appsRefresh", LauncherUi.AppsRefreshDelayMs,
+                    this._RefreshCatalogApps.Bind(this))
+            }
+        }
+    }
+
+    _RefreshCatalogApps() {
+        if LauncherUi.AppsNeedRefresh() {
+            LauncherUi.RefreshAppsAsync(this._tasks, this._appCachePath,
+                this._OnAppsRefreshDone.Bind(this))
+            return
+        }
+        this._SyncCatalogApps()
+    }
+
+    _OnAppsRefreshDone(ok, errorMessage) {
+        if not ok {
+            this._reporter.Warn(Strings.T("启动器预加载失败：") . errorMessage, "launcher")
+            return
+        }
+        this._SyncCatalogApps()
+    }
+
+    _SyncCatalogApps() {
+        if not IsObject(this._gui) or not IsObject(this._catalog)
+            return
+        if (this._catalogAppsVersion = LauncherUi._appsVersion)
+            return
+        this._catalogMap := this._catalog.Build(LauncherUi._apps, this._sourceExe)
+        this._catalogAppsVersion := LauncherUi._appsVersion
+        if (this._mode = "home" or this._mode = "search")
+            this._RefreshResults()
     }
 
     _BuildUi() {
@@ -374,15 +561,12 @@ class LauncherUi {
             thumbX, bodyTop, thumbW, rowH, UiTheme.Thumb), "")
         thumb.Visible := false
 
-        borderThickness := Max(1, Round(1 * scale))
-        borderTop := g.Add("Text", Format("x0 y0 w{} h{} +E0x20 Background{}",
-            width, borderThickness, UiTheme.Divider), "")
-        borderBottom := g.Add("Text", Format("x0 y{} w{} h{} +E0x20 Background{}",
-            height - borderThickness, width, borderThickness, UiTheme.Divider), "")
-        borderLeft := g.Add("Text", Format("x0 y0 w{} h{} +E0x20 Background{}",
-            borderThickness, height, UiTheme.Divider), "")
-        borderRight := g.Add("Text", Format("x{} y0 w{} h{} +E0x20 Background{}",
-            width - borderThickness, borderThickness, height, UiTheme.Divider), "")
+        this._frameBorder := UiFrameBorder(g, width, height, 0, UiTheme.Divider)
+        borderThickness := this._frameBorder.Thickness
+        borderTop := this._frameBorder.Top
+        borderBottom := this._frameBorder.Bottom
+        borderLeft := this._frameBorder.Left
+        borderRight := this._frameBorder.Right
 
         this._gui := g
         this._canvasHwnd := (this._useCanvasRows and IsObject(this._canvas)) ? this._canvas.Hwnd : 0
@@ -561,9 +745,8 @@ class LauncherUi {
         this._footer.Move(, footY)
         this._footBg.Move(, footY - Round(4 * this._scale))
         this._countLabel.Move(, footY)
-        this._borderBottom.Move(, this._height - this._borderThickness)
-        this._borderLeft.Move(, , this._borderThickness, this._height)
-        this._borderRight.Move(, , this._borderThickness, this._height)
+        if IsObject(this._frameBorder)
+            this._frameBorder.Resize(this._width, this._height)
     }
 
     _HomeRows() {
@@ -803,7 +986,7 @@ class LauncherUi {
         }
         if (this._mode = "search" and this._results.Length = 0 and rawQuery != ""
             and not fileFilters.HasFilters and this._AiEnabled())
-            this._results.Push(this._AiAskRow(rawQuery))
+            this._AppendAiAskRows(rawQuery)
         this._selected := this._FirstSelectable(0, 1)
         if (this._selected < 0)
             this._selected := 0
@@ -951,7 +1134,8 @@ class LauncherUi {
                 titleValue := Chr(0x2605) . " " . titleValue
             slot["Bg"].Opt("+Background" . rowBg)
             slot["Bar"].Opt("+Background" . (selected ? UiTheme.Accent : UiTheme.Bg))
-            slot["Badge"].Opt("+Background" . (selected ? UiTheme.Accent : UiTheme.BadgeBg))
+            slot["Badge"].Opt("+Background" . (selected ? UiTheme.Accent : UiTheme.BadgeBg)
+                . " c" . (selected ? UiTheme.OnAccent : UiTheme.BadgeText))
             slot["Badge"].Value := rowItem["Badge"]
             slot["Title"].Opt("+Background" . rowBg . " c" . UiTheme.TextPrimary)
             slot["Title"].Value := titleValue
@@ -1215,7 +1399,7 @@ class LauncherUi {
                 selected ? UiTheme.Accent : UiTheme.BadgeBg)
             LauncherCanvasText(hdc, rowItem["Badge"], pad, top + (rowH - badgeH) // 2,
                 badgeW, badgeH, this._canvasBadgeFont, 0x00008825,
-                selected ? "FFFFFF" : UiTheme.BadgeText)
+                selected ? UiTheme.OnAccent : UiTheme.BadgeText)
         }
 
         titleValue := rowItem["Title"]
@@ -1234,7 +1418,8 @@ class LauncherUi {
         rowBg := selected ? UiTheme.Hover : UiTheme.Bg
         slot["Bg"].Opt("+Background" . rowBg)
         slot["Bar"].Opt("+Background" . (selected ? UiTheme.Accent : UiTheme.Bg))
-        slot["Badge"].Opt("+Background" . (selected ? UiTheme.Accent : UiTheme.BadgeBg))
+        slot["Badge"].Opt("+Background" . (selected ? UiTheme.Accent : UiTheme.BadgeBg)
+            . " c" . (selected ? UiTheme.OnAccent : UiTheme.BadgeText))
         slot["Title"].Opt("+Background" . rowBg . " c" . UiTheme.TextPrimary)
         slot["Subtitle"].Opt("+Background" . rowBg . " c" . (selected ? UiTheme.AiText : UiTheme.TextMuted))
         slot["Hint"].Opt("+Background" . rowBg . " c" . UiTheme.AiAccent)
@@ -1490,8 +1675,16 @@ class LauncherUi {
 
     _OnEscape() {
         if (this._mode = "chat") {
-            if IsObject(this._aiPopup)
+            if IsObject(this._aiPopup) {
+                if this._chatFadeMode {
+                    ; The handoff is still creating or fading in the first view.
+                    ; Remember Esc and run it only after the transition finishes;
+                    ; closing re-entrantly would destroy the window mid-Show.
+                    this._chatEscPending := true
+                    return
+                }
                 try this._aiPopup._OnEsc()
+            }
         } else if (this._mode = "actions")
             this._LeaveActions()
         else
@@ -1679,7 +1872,9 @@ class LauncherUi {
         }
 
         if (chosen["Kind"] = "ai" and chosen.Has("AiPrompt") and this._CanEmbedAiChat()) {
-            this._StartLauncherChat(chosen["AiPrompt"], chosen["AiPromptSend"])
+            webOverride := (chosen.Has("AiWebSearchExplicit") and chosen.Has("AiWebSearch"))
+                ? chosen["AiWebSearch"] : -1
+            this._StartLauncherChat(chosen["AiPrompt"], chosen["AiPromptSend"], webOverride)
             return
         }
         sourceHwnd := this._prevHwnd
@@ -1752,7 +1947,7 @@ class LauncherUi {
         recents := LauncherCatalog.DecodeIds(this._config.Get("Palette", "Recent"))
         catalog := LauncherCatalog(this._commands, this._config, this._window,
             this._keymap, this._managed, this._ai, this._input, pins, recents)
-        resultMap := catalog.Build(LauncherUi.AppsCached(), this._window.ActiveExe())
+        resultMap := catalog.Build(LauncherUi.AppsCached(this._appCachePath), this._window.ActiveExe())
         byId := resultMap["ById"]
         pinnedItems := []
         seen := Map()
@@ -1800,15 +1995,47 @@ class LauncherUi {
         return ctrlDown and not shiftDown and not altDown
     }
 
-    _AiAskRow(query) {
-        rowItem := this._catalog._BaseItem("aiask:" . StrLower(query), "ai", "AI",
-            Format(Strings.T("问 AI：{}"), TextUtil.Truncate(query, 96)),
+    _AppendAiAskRows(query) {
+        supportsWeb := false
+        try supportsWeb := this._ai.SupportsWebSearch()
+        if not supportsWeb {
+            this._results.Push(this._AiAskRow(query))
+            return
+        }
+        defaultWeb := true
+        try defaultWeb := this._config.Get("AI", "WebSearch") ? true : false
+        this._results.Push(this._AiAskRow(query, defaultWeb, true))
+        this._results.Push(this._AiAskRow(query, not defaultWeb, false))
+    }
+
+    _AiAskRow(query, webMode := -1, isDefault := false) {
+        title := ""
+        id := ""
+        if (webMode = -1) {
+            title := Format(Strings.T("问 AI：{}"), TextUtil.Truncate(query, 96))
+            id := "aiask:" . StrLower(query)
+        } else {
+            if isDefault
+                title := webMode
+                    ? Format(Strings.T("问 AI（联网·默认）：{}"), TextUtil.Truncate(query, 96))
+                    : Format(Strings.T("问 AI（不联网·默认）：{}"), TextUtil.Truncate(query, 96))
+            else
+                title := webMode
+                    ? Format(Strings.T("问 AI（联网）：{}"), TextUtil.Truncate(query, 96))
+                    : Format(Strings.T("问 AI（不联网）：{}"), TextUtil.Truncate(query, 96))
+            id := "aiask:" . (webMode ? "web:" : "plain:") . StrLower(query)
+        }
+        rowItem := this._catalog._BaseItem(id, "ai", "AI", title,
             Strings.T("AI 小助手 · Enter 直接发送"), [])
         rowItem["Stable"] := false
         rowItem["Hint"] := "Enter"
         rowItem["AiAssistant"] := true
         rowItem["AiPrompt"] := query
         rowItem["AiPromptSend"] := true
+        if (webMode != -1)
+            rowItem["AiWebSearch"] := webMode ? true : false
+        if (webMode != -1 and not isDefault)
+            rowItem["AiWebSearchExplicit"] := true
         return rowItem
     }
 
@@ -1816,7 +2043,7 @@ class LauncherUi {
         return IsObject(this._aiPopup) and IsObject(this._gui) and this._mode != "chat"
     }
 
-    _StartLauncherChat(query, sendNow := true) {
+    _StartLauncherChat(query, sendNow := true, webOverride := -1) {
         query := Trim("" . query)
         if (query = "" or not this._CanEmbedAiChat())
             return
@@ -1849,12 +2076,47 @@ class LauncherUi {
         MonitorGetWorkArea(mon, &workLeft, &workTop, &workRight, &workBottom)
         this._chatWorkTop := workTop
         this._chatWorkBottom := workBottom
+        ; Search -> chat dissolves around a fixed, fully opaque input bar
+        ; instead of animating the window geometry. Fade out the old launcher,
+        ; swap to the preset-size chat layout while invisible, then fade the
+        ; new frame in below.
+        this._chatFadeMode := true
+        if UiMotion.animationsEnabled() {
+            this._updating := true
+            this._edit.Value := ""
+            this._updating := false
+            this._SetCue("")
+            DllCall("user32\UpdateWindow", "Ptr", this._edit.Hwnd)
+            Sleep(15)
+            if not IsObject(this._gui) or not this._chatFadeMode
+                return
+            if not this._hiddenMode
+                this._ShowChatInputOverlay()
+            if not IsObject(this._gui) or not this._chatFadeMode
+                return
+        }
+        overlayHwnd := IsObject(this._chatInputOverlay) ? this._chatInputOverlay.Hwnd : 0
+        this._chatFadeApplied := UiMotion.FadeWindow(this._gui.Hwnd, 255, 0,
+            UiTheme.FadeOutMs, overlayHwnd)
+        ; Esc (or another close path) can run inside Sleep while the fade is
+        ; in progress. Do not continue building a chat after the launcher was
+        ; already destroyed/reset by that reentrant close.
+        if not IsObject(this._gui) or not this._chatFadeMode
+            return
+        if not this._chatFadeApplied
+            this._DestroyChatInputOverlay()
+        ; While faded to transparent, intermediate control creation/layout is
+        ; invisible; no window-region animation is needed.
         this._headerHoverIndex := -1
         this._mode := "chat"
         this._chatBaseControls := []
+        keepHwnd := Map(this._edit.Hwnd, true, this._searchBorder.Hwnd, true,
+            this._searchBg.Hwnd, true, this._searchChip.Hwnd, true)
+        if IsObject(this._frameBorder)
+            for borderCtrl in this._frameBorder.Controls
+                keepHwnd[borderCtrl.Hwnd] := true
         for hwnd in WinGetControlsHwnd("ahk_id " . this._gui.Hwnd) {
-            if (hwnd = this._edit.Hwnd or hwnd = this._searchBorder.Hwnd
-                or hwnd = this._searchBg.Hwnd or hwnd = this._searchChip.Hwnd)
+            if keepHwnd.Has(hwnd)
                 continue
             ctrl := ""
             try ctrl := GuiCtrlFromHwnd(hwnd)
@@ -1890,10 +2152,15 @@ class LauncherUi {
             return
         }
         try {
+            adapterArgs := [query]
             if sendNow
-                this._CallAdapter("AiAssistant", [query, "send"])
-            else
-                this._CallAdapter("AiAssistant", [query])
+                adapterArgs.Push("send")
+            if (webOverride != -1) {
+                if not sendNow
+                    adapterArgs.Push("")
+                adapterArgs.Push(webOverride ? "web" : "noweb")
+            }
+            this._CallAdapter("AiAssistant", adapterArgs)
             if (this._mode = "chat" and IsObject(this._aiPopup)
                 and HasProp(this._aiPopup, "_shown")) {
                 if this._aiPopup._shown {
@@ -1908,6 +2175,12 @@ class LauncherUi {
             this._closing := false
             this._RestoreLauncherAfterChat()
             this._reporter.Error(Format(Strings.T("启动器动作失败：{}"), e.Message), "launcher")
+        }
+        this._FinishChatFadeIn()
+        if this._chatEscPending {
+            this._chatEscPending := false
+            if this._mode = "chat"
+                this._OnEscape()
         }
     }
 
@@ -1929,14 +2202,17 @@ class LauncherUi {
                 targetY := topLimit
         }
         this._chatBottom := targetY + height
-        if (IsObject(motion) and motion.Intro) {
-            this._StartChatClipIntro(curX, curY, targetY, height)
+        if (IsObject(motion) and motion.HasProp("Intro") and motion.Intro) {
+            this._PlaceChatInstant(curX, targetY, height)
             return
         }
-        if this._chatIntroActive
-            this._FinishChatClipIntro()
         startH := curH
         this._tasks.Cancel("launcher.chat.resize")
+        if (IsObject(motion) and motion.HasProp("Instant") and motion.Instant) {
+            this._chatMotion := ""
+            this._ChatResizeStep(curX, curY, startH, targetY, height, 1)
+            return
+        }
         if (curY = targetY and startH = height) {
             if (IsObject(motion) and IsObject(this._aiPopup))
                 try this._aiPopup._EmbeddedApplyMotion(motion, 1)
@@ -1954,57 +2230,19 @@ class LauncherUi {
             this._ChatResizeStep.Bind(this, curX, curY, startH, targetY, height))
     }
 
-    _StartChatClipIntro(startX, startTop, targetY, height) {
+    _PlaceChatInstant(startX, targetY, height) {
         this._tasks.Cancel("launcher.chat.resize")
-        this._tasks.Cancel("launcher.chat.clip")
         this._chatMotion := ""
-        this._chatIntroActive := true
         try this._gui.Move(startX, targetY, this._width, height)
         this._placedX := startX
         this._placedY := targetY
         this._height := height
         this._chatBottom := targetY + height
-        relTop := startTop - targetY
-        if (relTop > 0 and relTop < height) {
-            this._ApplyChatClip(relTop, height)
-            this._RepaintChatWindow()
-            UiMotion.Tween(this._tasks, "launcher.chat.clip", UiTheme.MorphMs,
-                this._ChatClipStep.Bind(this, startTop, targetY, height))
-        } else {
-            this._chatIntroActive := false
-            UiSurface.ClearRegion(this._gui.Hwnd)
-            UiSurface.Round(this._gui.Hwnd, this._width, height, Round(12 * this._scale))
-            this._RepaintChatWindow()
-        }
-    }
-
-    _ChatClipStep(startTop, targetY, height, p) {
-        if (not IsObject(this._gui) or this._mode != "chat" or not this._chatIntroActive)
-            return
-        clipTop := Round(startTop + (targetY - startTop) * p)
-        this._ApplyChatClip(clipTop - targetY, height)
+        if IsObject(this._frameBorder)
+            this._frameBorder.Resize(this._width, height)
+        UiSurface.ClearRegion(this._gui.Hwnd)
+        UiSurface.Round(this._gui.Hwnd, this._width, height, Round(12 * this._scale))
         this._RepaintChatWindow()
-        if (p >= 1)
-            this._FinishChatClipIntro(false)
-    }
-
-    _ApplyChatClip(top, height) {
-        UiSurface.ClipTop(this._gui.Hwnd, this._width, height, top,
-            Round(12 * this._scale))
-    }
-
-    _FinishChatClipIntro(cancelTask := true) {
-        if not this._chatIntroActive
-            return
-        if cancelTask
-            this._tasks.Cancel("launcher.chat.clip")
-        this._chatIntroActive := false
-        if IsObject(this._gui) {
-            UiSurface.ClearRegion(this._gui.Hwnd)
-            UiSurface.Round(this._gui.Hwnd, this._width, this._height,
-                Round(12 * this._scale))
-            this._RepaintChatWindow()
-        }
     }
 
     _ChatResizeStep(startX, startY, startH, targetY, targetH, p) {
@@ -2016,6 +2254,8 @@ class LauncherUi {
         this._placedX := startX
         this._placedY := y
         this._height := h
+        if IsObject(this._frameBorder)
+            this._frameBorder.Resize(this._width, h)
         UiSurface.Round(this._gui.Hwnd, this._width, h, Round(12 * this._scale))
         if (IsObject(this._chatMotion) and IsObject(this._aiPopup))
             try this._aiPopup._EmbeddedApplyMotion(this._chatMotion, p)
@@ -2028,6 +2268,74 @@ class LauncherUi {
         try this._SyncSharedSearchChrome()
         try DllCall("user32\RedrawWindow", "Ptr", this._gui.Hwnd, "Ptr", 0, "Ptr", 0,
             "UInt", 0x0185)
+    }
+
+    _FinishChatFadeIn() {
+        if not this._chatFadeMode
+            return
+        applied := this._chatFadeApplied
+        this._chatFadeApplied := false
+        if IsObject(this._gui) {
+            overlayHwnd := IsObject(this._chatInputOverlay) ? this._chatInputOverlay.Hwnd : 0
+            if applied
+                UiMotion.FadeWindow(this._gui.Hwnd, 0, 255, UiTheme.FadeInMs, overlayHwnd)
+            if IsObject(this._gui)
+                try WinSetTransparent("Off", "ahk_id " . this._gui.Hwnd)
+        }
+        this._DestroyChatInputOverlay()
+        this._chatFadeMode := false
+    }
+
+    ; Keep the input bar opaque while the rest of the window fades. A tiny
+    ; topmost snapshot window sits over the real Edit during the dissolve; it
+    ; is removed once the real window is fully visible again.
+    _ShowChatInputOverlay() {
+        this._DestroyChatInputOverlay()
+        if not IsObject(this._gui) or not IsObject(this._searchBorder)
+            return
+        this._searchBorder.GetPos(&boxX, &boxY, &boxW, &boxH)
+        if (boxW <= 0 or boxH <= 0)
+            return
+        point := Buffer(8, 0)
+        DllCall("user32\ClientToScreen", "Ptr", this._gui.Hwnd, "Ptr", point.Ptr)
+        screenX := NumGet(point, 0, "Int") + boxX
+        screenY := NumGet(point, 4, "Int") + boxY
+        screenDc := DllCall("user32\GetDC", "Ptr", 0, "Ptr")
+        if not screenDc
+            return
+        memDc := DllCall("gdi32\CreateCompatibleDC", "Ptr", screenDc, "Ptr")
+        bitmap := DllCall("gdi32\CreateCompatibleBitmap", "Ptr", screenDc,
+            "Int", boxW, "Int", boxH, "Ptr")
+        if (memDc and bitmap) {
+            oldBitmap := DllCall("gdi32\SelectObject", "Ptr", memDc, "Ptr", bitmap, "Ptr")
+            DllCall("gdi32\BitBlt", "Ptr", memDc, "Int", 0, "Int", 0, "Int", boxW, "Int", boxH,
+                "Ptr", screenDc, "Int", screenX, "Int", screenY, "UInt", 0x00CC0020)
+            DllCall("gdi32\SelectObject", "Ptr", memDc, "Ptr", oldBitmap, "Ptr")
+        }
+        DllCall("gdi32\DeleteDC", "Ptr", memDc)
+        DllCall("user32\ReleaseDC", "Ptr", 0, "Ptr", screenDc, "Int")
+        if not bitmap
+            return
+        overlay := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x08000020",
+            "Capslock2 transition input")
+        picture := overlay.Add("Picture", Format("x0 y0 w{} h{}", boxW, boxH))
+        ; "*" makes AutoHotkey copy the bitmap; this transition keeps ownership
+        ; of the original HBITMAP and frees it in _DestroyChatInputOverlay.
+        picture.Value := "HBITMAP:*" . bitmap
+        overlay.Show(Format("NoActivate x{} y{} w{} h{}", screenX, screenY, boxW, boxH))
+        this._chatInputOverlay := overlay
+        this._chatInputOverlayBitmap := bitmap
+    }
+
+    _DestroyChatInputOverlay() {
+        if IsObject(this._chatInputOverlay) {
+            try this._chatInputOverlay.Destroy()
+        }
+        this._chatInputOverlay := ""
+        if this._chatInputOverlayBitmap {
+            try DllCall("gdi32\DeleteObject", "Ptr", this._chatInputOverlayBitmap)
+            this._chatInputOverlayBitmap := 0
+        }
     }
 
     _SyncSharedSearchChrome() {
@@ -2050,8 +2358,7 @@ class LauncherUi {
         if (not IsObject(this._gui) or this._mode != "chat")
             return
         this._tasks.Cancel("launcher.chat.resize")
-        this._tasks.Cancel("launcher.chat.clip")
-        this._FinishChatClipIntro(false)
+        this._chatEscPending := false
         this._chatMotion := ""
         this._mode := this._chatReturnMode != "" ? this._chatReturnMode : "search"
         for item in this._chatBaseControls
@@ -2091,6 +2398,7 @@ class LauncherUi {
             this._hotkeys.TempBind("WheelDown", this._Wheel.Bind(this, 1))
         }
         this._RepaintChatWindow()
+        this._FinishChatFadeIn()
         try this._edit.Focus()
     }
 
@@ -2134,6 +2442,11 @@ class LauncherUi {
                         args.Push(rowItem["AiPrompt"])
                         if (rowItem.Has("AiPromptSend") and rowItem["AiPromptSend"])
                             args.Push("send")
+                    }
+                    if (rowItem.Has("AiWebSearchExplicit") and rowItem.Has("AiWebSearch")) {
+                        if (args.Length < 2)
+                            args.Push("")
+                        args.Push(rowItem["AiWebSearch"] ? "web" : "noweb")
                     }
                     this._CallAdapter("AiAssistant", args)
                 }
@@ -2445,6 +2758,9 @@ class LauncherUi {
 
     _Close(restoreFocus := true) {
         sourceHwnd := this._prevHwnd
+        deferAppsRefresh := this._deferAppsRefresh and LauncherUi.AppsNeedRefresh() and IsObject(this._tasks)
+        this._deferAppsRefresh := false
+        this._DestroyChatInputOverlay()
         oldGui := IsObject(this._gui) ? this._gui : ""
         wasActive := false
         if IsObject(oldGui)
@@ -2488,7 +2804,6 @@ class LauncherUi {
             this._tasks.Cancel("launcher.actionOpen")
             this._tasks.Cancel("launcher.indexHint")
             this._tasks.Cancel("launcher.chat.resize")
-            this._tasks.Cancel("launcher.chat.clip")
         }
         if IsObject(this._hotkeys) {
             this._hotkeys.TempUnbind("WheelUp")
@@ -2543,6 +2858,7 @@ class LauncherUi {
         this._borderBottom := ""
         this._borderLeft := ""
         this._borderRight := ""
+        this._frameBorder := ""
         this._chatBaseControls := []
         this._chatReturnQuery := ""
         this._chatReturnMode := ""
@@ -2559,7 +2875,9 @@ class LauncherUi {
         this._chatEditH := 0
         this._chatChrome := ""
         this._chatMotion := ""
-        this._chatIntroActive := false
+        this._chatFadeMode := false
+        this._chatFadeApplied := false
+        this._chatEscPending := false
         this._closing := false
         if IsObject(oldGui) {
             try UiDragRemove(oldGui.Hwnd)
@@ -2567,6 +2885,9 @@ class LauncherUi {
         }
         if (restoreFocus and wasActive and sourceHwnd and WinExist("ahk_id " . sourceHwnd))
             try WinActivate("ahk_id " . sourceHwnd)
+        if deferAppsRefresh
+            this._tasks.After("launcher.appsRefresh", LauncherUi.AppsRefreshAfterCloseMs,
+                this._RefreshCatalogApps.Bind(this))
     }
 
     _RoundControl(ctrl, w, h, radius) {

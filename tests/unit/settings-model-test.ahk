@@ -54,7 +54,7 @@ TestMain() {
     Assert.True(model.ValidateAi([["mine", "", 1, ""]]).Length > 0, "custom AI action needs a prompt")
     Assert.True(model.ValidateAi([["translate", "", 1, ""], ["Translate", "", 1, ""]]).Length > 0, "duplicate AI action rejected")
     Assert.True(model.ValidateAi([["__prompt__", "", 1, "x"]]).Length > 0, "reserved AI action id rejected")
-    Assert.Equal(model.ValidateAi([["tag", "tag", 1, "prompt", "deepseek-reasoner", "512", "0.3", 1]]).Length, 0, "valid AI action overrides")
+    Assert.Equal(model.ValidateAi([["tag", "tag", 1, "prompt", "deepseek-v4-pro", "512", "0.3", 1]]).Length, 0, "valid AI action overrides")
     Assert.True(model.ValidateAi([["tag", "tag", 1, "prompt", "", "10", "", 0]]).Length > 0, "AI action max tokens range")
     Assert.True(model.ValidateAi([["tag", "tag", 1, "prompt", "", "", "2.5", 0]]).Length > 0, "AI action temperature range")
     Assert.True(model.ValidateAi([["tag", "tag", 1, "prompt", "bad`nmodel", "", "", 0]]).Length > 0, "AI model cannot contain a newline")
@@ -101,8 +101,10 @@ TestMain() {
     ai["MaxTokens"] := 400
     ai["MaxTurns"] := 7
     ai["CacheSize"] := 5
+    ai["Stream"] := 0
+    ai["WebSearch"] := 0
     model.ApplyAi(ai, [
-        ["Review", "审查", 1, "", "deepseek-reasoner", "1200", "0.2", 1],
+        ["Review", "审查", 1, "", "deepseek-v4-pro", "1200", "0.2", 1],
         ["todo", "待办", 0, "请提取待办", "", "", "", 0]
     ])
     managed := [["Demo", "process", "demo.exe", "", "", "", "", ""]]
@@ -200,13 +202,15 @@ TestMain() {
     Assert.Equal(store2.Get("AI", "Model"), "qwen", "AI model persisted")
     Assert.Equal(store2.Get("AI", "MaxTurns"), 7, "AI max turns persisted")
     Assert.Equal(store2.Get("AI", "CacheSize"), 5, "AI cache persisted")
+    Assert.Equal(store2.Get("AI", "Stream"), 0, "AI streaming preference persisted")
+    Assert.Equal(store2.Get("AI", "WebSearch"), 0, "AI web-search preference persisted")
     aiEntries := store2.GetAiActions()
     Assert.Equal(aiEntries.Length, 2, "AI actions persisted")
     Assert.Equal(aiEntries[1]["Id"], "Review", "AI action order persisted")
     Assert.Equal(aiEntries[2]["Id"], "todo", "AI action id persisted")
     Assert.False(aiEntries[2]["Enabled"], "disabled AI action persisted")
     Assert.Equal(aiEntries[2]["Prompt"], "请提取待办", "AI action prompt persisted")
-    Assert.Equal(aiEntries[1]["Model"], "deepseek-reasoner", "AI action model override persisted")
+    Assert.Equal(aiEntries[1]["Model"], "deepseek-v4-pro", "AI action model override persisted")
     Assert.Equal(aiEntries[1]["MaxTokens"], "1200", "AI action max tokens persisted")
     Assert.Equal(aiEntries[1]["Temperature"], "0.2", "AI action temperature persisted")
     Assert.True(aiEntries[1]["Favorite"], "pinned AI action persisted")

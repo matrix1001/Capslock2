@@ -122,6 +122,24 @@ class DiagnosticsUi {
             for entry in managed
                 lines.Push("  " . entry["Name"] . "  [" . this._ManagedState(entry["State"]) . "]  " . entry["Detail"])
         lines.Push("")
+        lines.Push(Strings.T("最近一次 AI 失败（本次运行）"))
+        failureInfo := snapshot.Has("LastAiFailure") ? snapshot["LastAiFailure"] : ""
+        if not IsObject(failureInfo) or not failureInfo.Has("Stage")
+            lines.Push("  " . Strings.T("（本次运行无）"))
+        else {
+            lines.Push("  " . Strings.T("时间    ") . failureInfo["Time"])
+            lines.Push("  " . Strings.T("动作    ") . failureInfo["Action"])
+            lines.Push("  " . Strings.T("模型    ") . failureInfo["Model"])
+            lines.Push("  " . Format(Strings.T("请求    {} · {} · 第 {} 轮"),
+                failureInfo["Stream"] ? Strings.T("流式") : Strings.T("非流式"),
+                failureInfo["Web"] ? Strings.T("联网") : Strings.T("不联网"), failureInfo["Round"]))
+            lines.Push("  " . Strings.T("阶段    ") . this._AiFailureStage(failureInfo["Stage"]))
+            lines.Push("  " . Strings.T("重试    ") . (failureInfo["AutoRetried"] ? Strings.T("已自动重试") : Strings.T("未自动重试")))
+            if failureInfo["StreamFallback"]
+                lines.Push("  " . Strings.T("已回退到非流式"))
+            lines.Push("  " . Strings.T("摘要    ") . StrReplace(StrReplace("" . failureInfo["Message"], "`r", ""), "`n", " | "))
+        }
+        lines.Push("")
         warnings := snapshot["Warnings"]
         lines.Push(Format(Strings.T("最近警告（{}/20）"), warnings.Length))
         if (warnings.Length = 0)
@@ -175,6 +193,17 @@ class DiagnosticsUi {
 
     _Hook(text) {
         return Strings.Hook(text)
+    }
+
+    _AiFailureStage(stage) {
+        switch stage {
+            case "build": return Strings.T("构建请求")
+            case "connect": return Strings.T("连接服务")
+            case "timeout": return Strings.T("请求超时")
+            case "parse": return Strings.T("解析响应")
+            case "stream": return Strings.T("读取流式响应")
+            default: return Strings.T("请求服务")
+        }
     }
 
     _Layer(text) {

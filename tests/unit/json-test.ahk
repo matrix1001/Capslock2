@@ -17,6 +17,8 @@ TestMain() {
     Assert.Equal(Json.Stringify("中文"), '"中文"', "cjk is kept as-is")
     Assert.Equal(Json.Stringify([]), "[]", "empty array")
     Assert.Equal(Json.Stringify(Map()), "{}", "empty map")
+    Assert.Equal(Json.Stringify(JsonBoolean(true)), "true", "marked true is a JSON boolean")
+    Assert.Equal(Json.Stringify(JsonBoolean(false)), "false", "marked false is a JSON boolean")
 
     request := Map(
         "model", "deepseek-chat",

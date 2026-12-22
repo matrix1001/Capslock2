@@ -336,6 +336,12 @@ class LauncherAppScanner {
     }
 
     static _ScanShortcutFolders(out, seen, exeIndex) {
+        for link in LauncherAppScanner._ShortcutLinks()
+            try LauncherAppScanner._AddShortcut(out, seen, exeIndex, link)
+    }
+
+    static _ShortcutLinks() {
+        links := []
         dirs := []
         appData := EnvGet("APPDATA")
         programData := EnvGet("ProgramData")
@@ -354,11 +360,11 @@ class LauncherAppScanner {
                 continue
             try {
                 Loop Files, folder . "\*.lnk", "FR" {
-                    link := A_LoopFileFullPath
-                    try LauncherAppScanner._AddShortcut(out, seen, exeIndex, link)
+                    links.Push(A_LoopFileFullPath)
                 }
             }
         }
+        return links
     }
 
     static _AddShortcut(out, seen, exeIndex, link) {
@@ -457,70 +463,73 @@ class LauncherAppScanner {
                 if (lowerTitle != "" and not titleIndex.Has(lowerTitle))
                     titleIndex[lowerTitle] := existing
             }
-            for folderItem in items {
-                name := ""
-                rawPath := ""
-                try name := Trim(folderItem.Name)
-                try rawPath := Trim(folderItem.Path)
-                if (name = "" or rawPath = "" or LauncherAppScanner._BadName(name))
-                    continue
-                if RegExMatch(rawPath, "i)^(https?|mailto|ms-settings|ms-windows-store|shell):")
-                    continue
-                if (SubStr(rawPath, 1, 2) = "::")
-                    continue
-                if RegExMatch(rawPath, "i)\.(chm|pdf|url|htm|html|txt|rtf|doc|docx|xls|xlsx|ppt|pptx)$")
-                    continue
-                lowerTitle := StrLower(name)
-                if titleIndex.Has(lowerTitle) {
-                    LauncherAppScanner._AddKeyword(titleIndex[lowerTitle], rawPath)
-                    continue
-                }
-                isFile := FileExist(rawPath) != ""
-                if isFile {
-                    SplitPath(rawPath, , , &rawExt)
-                    if not LauncherAppScanner.AppExtensions.Has(StrLower(rawExt))
-                        continue
-                    lowerExe := StrLower(rawPath)
-                    if exeIndex.Has(lowerExe) {
-                        LauncherAppScanner._AddKeyword(out[exeIndex[lowerExe]], name)
-                        LauncherAppScanner._AddKeyword(out[exeIndex[lowerExe]], rawPath)
-                        continue
-                    }
-                    keywords := [name]
-                    exeBase := ""
-                    SplitPath(rawPath, , , , &exeBase)
-                    LauncherAppScanner._AddKeywordValue(keywords, exeBase)
-                    out.Push(Map(
-                        "Title", name,
-                        "LaunchKind", "exe",
-                        "LaunchPath", rawPath,
-                        "ExePath", rawPath,
-                        "Args", "",
-                        "IconSource", rawPath,
-                        "Keywords", keywords,
-                        "Id", "app:exe:" . lowerExe
-                    ))
-                    exeIndex[lowerExe] := out.Length
-                    titleIndex[lowerTitle] := out[out.Length]
-                    continue
-                }
-                if RegExMatch(rawPath, "\\")
-                    continue
-                keywords := [name, rawPath]
-                out.Push(Map(
-                    "Title", name,
-                    "LaunchKind", "aumid",
-                    "LaunchPath", rawPath,
-                    "ExePath", "",
-                    "Args", "",
-                    "IconSource", "",
-                    "Keywords", keywords,
-                    "Id", "app:aumid:" . StrLower(rawPath)
-                ))
-                titleIndex[lowerTitle] := out[out.Length]
-            }
+            for folderItem in items
+                LauncherAppScanner._AddAppsFolderItem(out, exeIndex, titleIndex, folderItem)
         } catch {
         }
+    }
+
+    static _AddAppsFolderItem(out, exeIndex, titleIndex, folderItem) {
+        name := ""
+        rawPath := ""
+        try name := Trim(folderItem.Name)
+        try rawPath := Trim(folderItem.Path)
+        if (name = "" or rawPath = "" or LauncherAppScanner._BadName(name))
+            return
+        if RegExMatch(rawPath, "i)^(https?|mailto|ms-settings|ms-windows-store|shell):")
+            return
+        if (SubStr(rawPath, 1, 2) = "::")
+            return
+        if RegExMatch(rawPath, "i)\.(chm|pdf|url|htm|html|txt|rtf|doc|docx|xls|xlsx|ppt|pptx)$")
+            return
+        lowerTitle := StrLower(name)
+        if titleIndex.Has(lowerTitle) {
+            LauncherAppScanner._AddKeyword(titleIndex[lowerTitle], rawPath)
+            return
+        }
+        isFile := FileExist(rawPath) != ""
+        if isFile {
+            SplitPath(rawPath, , , &rawExt)
+            if not LauncherAppScanner.AppExtensions.Has(StrLower(rawExt))
+                return
+            lowerExe := StrLower(rawPath)
+            if exeIndex.Has(lowerExe) {
+                LauncherAppScanner._AddKeyword(out[exeIndex[lowerExe]], name)
+                LauncherAppScanner._AddKeyword(out[exeIndex[lowerExe]], rawPath)
+                return
+            }
+            keywords := [name]
+            exeBase := ""
+            SplitPath(rawPath, , , , &exeBase)
+            LauncherAppScanner._AddKeywordValue(keywords, exeBase)
+            out.Push(Map(
+                "Title", name,
+                "LaunchKind", "exe",
+                "LaunchPath", rawPath,
+                "ExePath", rawPath,
+                "Args", "",
+                "IconSource", rawPath,
+                "Keywords", keywords,
+                "Id", "app:exe:" . lowerExe
+            ))
+            exeIndex[lowerExe] := out.Length
+            titleIndex[lowerTitle] := out[out.Length]
+            return
+        }
+        if RegExMatch(rawPath, "\\")
+            return
+        keywords := [name, rawPath]
+        out.Push(Map(
+            "Title", name,
+            "LaunchKind", "aumid",
+            "LaunchPath", rawPath,
+            "ExePath", "",
+            "Args", "",
+            "IconSource", "",
+            "Keywords", keywords,
+            "Id", "app:aumid:" . StrLower(rawPath)
+        ))
+        titleIndex[lowerTitle] := out[out.Length]
     }
 
     static _ExtractExePath(raw) {
@@ -553,6 +562,129 @@ class LauncherAppScanner {
             if (StrLower(existing) = lower)
                 return
         keywords.Push(keyword)
+    }
+}
+
+; Resumable version of LauncherAppScanner.Scan(). Each TaskHost turn processes
+; shortcuts or AppsFolder items for a small time budget, so refreshing the app
+; list never holds the single AutoHotkey thread long enough to stall typing.
+class LauncherAppScanJob {
+    static SliceMs := 8
+    static TimerName := "launcher.appScan.step"
+
+    _tasks := ""
+    _onDone := ""
+    _out := []
+    _seen := Map()
+    _exeIndex := Map()
+    _links := []
+    _linkIndex := 1
+    _titleIndex := ""
+    _items := ""
+    _itemIndex := 0
+    _phase := "shortcuts"
+    _finished := false
+
+    __New(tasks, onDone) {
+        this._tasks := tasks
+        this._onDone := onDone
+    }
+
+    Start() {
+        try {
+            this._links := LauncherAppScanner._ShortcutLinks()
+            this._Schedule()
+        } catch as e {
+            this._Complete("", e.Message)
+        }
+    }
+
+    _Schedule() {
+        if not this._finished
+            this._tasks.After(LauncherAppScanJob.TimerName, 0, this._Step.Bind(this))
+    }
+
+    _Step() {
+        if this._finished
+            return
+        try {
+            if this._RunSlice()
+                this._Complete(this._out, "")
+            else
+                this._Schedule()
+        } catch as e {
+            this._Complete("", e.Message)
+        }
+    }
+
+    _RunSlice() {
+        deadline := A_TickCount + LauncherAppScanJob.SliceMs
+        loop {
+            if (A_TickCount >= deadline)
+                return false
+            if (this._phase = "shortcuts") {
+                while (this._linkIndex <= this._links.Length) {
+                    link := this._links[this._linkIndex]
+                    this._linkIndex += 1
+                    try LauncherAppScanner._AddShortcut(this._out, this._seen, this._exeIndex, link)
+                    if (A_TickCount >= deadline)
+                        break
+                }
+                if (this._linkIndex <= this._links.Length)
+                    return false
+                this._phase := "apppaths"
+            } else if (this._phase = "apppaths") {
+                try LauncherAppScanner._ScanAppPaths(this._out, this._exeIndex)
+                this._phase := "appsinit"
+            } else if (this._phase = "appsinit") {
+                this._titleIndex := Map()
+                for existing in this._out {
+                    lowerTitle := StrLower(existing["Title"])
+                    if (lowerTitle != "" and not this._titleIndex.Has(lowerTitle))
+                        this._titleIndex[lowerTitle] := existing
+                }
+                try {
+                    shellApp := ComObject("Shell.Application")
+                    folder := shellApp.Namespace("shell:AppsFolder")
+                    if IsObject(folder) {
+                        items := folder.Items()
+                        if IsObject(items)
+                            this._items := items
+                    }
+                } catch {
+                }
+                this._phase := IsObject(this._items) ? "appsfolder" : "done"
+            } else if (this._phase = "appsfolder") {
+                while IsObject(this._items) {
+                    itemIndex := this._itemIndex
+                    this._itemIndex += 1
+                    folderItem := ""
+                    try folderItem := this._items.Item(itemIndex)
+                    if not IsObject(folderItem) {
+                        this._phase := "done"
+                        break
+                    }
+                    try LauncherAppScanner._AddAppsFolderItem(this._out, this._exeIndex, this._titleIndex, folderItem)
+                    if (A_TickCount >= deadline)
+                        break
+                }
+                if (this._phase != "done")
+                    return false
+            } else {
+                return true
+            }
+            if (this._phase = "done")
+                return this._phase = "done"
+        }
+    }
+
+    _Complete(apps, errorMessage) {
+        if this._finished
+            return
+        this._finished := true
+        this._items := ""
+        this._links := []
+        try this._onDone.Call(apps, errorMessage)
     }
 }
 

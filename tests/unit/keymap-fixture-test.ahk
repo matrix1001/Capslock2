@@ -41,11 +41,12 @@ TestMain() {
     service := KeymapService(registry, config, NullReporter())
 
     Assert.Equal(service.Warnings().Length, 0, "full fixture has no warnings")
-    Assert.Equal(registry.Names().Length, 25, "all built-in adapters registered")
+    Assert.Equal(registry.Names().Length, 26, "all built-in adapters registered")
     Assert.True(IsObject(registry.Get("Palette")), "launcher adapter registered")
     Assert.True(IsObject(registry.Get("PalettePin")), "pinned-slot shortcut adapter registered")
     Assert.True(IsObject(registry.Get("Snippet")), "snippet shortcut adapter registered")
     Assert.True(IsObject(registry.Get("LauncherCommand")), "custom-command shortcut adapter registered")
+    Assert.True(IsObject(registry.Get("Screenshot")), "screenshot shortcut adapter registered")
     snippetBinding := Keymap.Parse("Snippet(Mail)")
     Assert.True(snippetBinding.Ok and registry.Validate(snippetBinding.Expr).Ok,
         "snippet shortcut keymap validates")
