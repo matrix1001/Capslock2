@@ -7,10 +7,18 @@
 class HotkeyTestInput {
     IsCapturing => false
     IsSuspended() => false
+    ShouldUseNativeCaps() => false
     BlockWinKeys => false
     OnCapsDown() {
     }
     OnCapsUp() {
+    }
+    KeyEvents := []
+    OnKeyDown(info) {
+        this.KeyEvents.Push("down:" . info.Name)
+    }
+    OnKeyUp(info) {
+        this.KeyEvents.Push("up:" . info.Name)
     }
     OnWheel(direction) {
     }
@@ -42,6 +50,15 @@ TestMain() {
     binder := HotkeyBinder(input, reporter, "", () => 0)
     binder.BindAll()
     Assert.Equal(reporter.Errors.Length, 0, "BindAll registers without errors")
+    Assert.True(binder._mainKeys.Has("lwin") and binder._mainKeys["lwin"].Has("blockwin"),
+        "blocked LWin down is registered in the blockwin context")
+    Assert.True(binder._mainKeys.Has("lwinup") and binder._mainKeys["lwinup"].Has("blockwin"),
+        "blocked LWin up is registered in the blockwin context")
+    Assert.Equal(binder._OnBlockedWinDown("lwin"), 0, "blocked Win down still suppresses the Start menu")
+    Assert.Equal(binder._OnBlockedWinUp("lwin"), 0, "blocked Win up still suppresses the release")
+    Assert.Equal(input.KeyEvents.Length, 2, "blocked Win edges reach InputService")
+    Assert.Equal(input.KeyEvents[1], "down:lwin", "blocked Win down updates the modifier layer")
+    Assert.Equal(input.KeyEvents[2], "up:lwin", "blocked Win up clears the modifier layer")
 
     ; Temporary keys live in the default HotIf context. The capturing-context
     ; WheelUp/Down and suspended *Esc bindings are separate variants and must

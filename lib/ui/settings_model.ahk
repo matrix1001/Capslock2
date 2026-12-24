@@ -19,6 +19,7 @@ class SettingsModel {
             "SettingMonitor", this._config.Get("Basic", "SettingMonitor"),
             "DoubleTapLatch", this._config.Get("Basic", "DoubleTapLatch"),
             "DoubleTapMs", this._config.Get("Basic", "DoubleTapMs"),
+            "ShowCapsHud", this._config.Get("Basic", "ShowCapsHud"),
             "Python", this._config.Get("Basic", "Python"),
             "PythonTimeout", this._config.Get("Basic", "PythonTimeout"),
             "Proxy", this._config.Get("Basic", "Proxy"),
@@ -36,6 +37,13 @@ class SettingsModel {
             "TargetLanguage", this._config.Get("Trans", "TargetLanguage"),
             "MyMemoryKey", this._config.Get("Trans", "MyMemoryKey"),
             "CacheSize", this._config.Get("Trans", "CacheSize")
+        )
+    }
+
+    Ocr() {
+        return Map(
+            "Engine", this._config.Get("OCR", "Engine"),
+            "Language", this._config.Get("OCR", "Language")
         )
     }
 
@@ -418,9 +426,13 @@ class SettingsModel {
         for layer, rows in pending {
             seen := Map()
             for row in rows {
-                key := StrLower(Trim(row[1]))
-                if (key = "")
+                rawKey := Trim(row[1])
+                if (rawKey = "")
                     continue
+                ; Runtime dispatch normalizes aliases (Escape/esc, -/minus)
+                ; before the lookup. Detect collisions on that same identity
+                ; rather than only on lowercased spelling.
+                key := KeymapService.NormalizeBindingKey(rawKey)
                 if seen.Has(key)
                     errors.Push(Format(Strings.T("[{}] 重复按键：{}"), layer, row[1]))
                 seen[key] := true
@@ -441,7 +453,7 @@ class SettingsModel {
     }
 
     ApplyBasic(values) {
-        for key in ["Admin", "StartUp", "DisableOnFullScreen", "ScriptMonitor", "SettingMonitor", "DoubleTapLatch", "DoubleTapMs", "Python", "PythonTimeout", "Proxy", "ShortPress", "PanicHotkey", "Language", "Theme"]
+        for key in ["Admin", "StartUp", "DisableOnFullScreen", "ScriptMonitor", "SettingMonitor", "DoubleTapLatch", "DoubleTapMs", "ShowCapsHud", "Python", "PythonTimeout", "Proxy", "ShortPress", "PanicHotkey", "Language", "Theme"]
             this._config.Set("Basic", key, values[key])
         this._config.Set("Notify", "MsgLevel", values["MsgLevel"])
     }
@@ -449,6 +461,11 @@ class SettingsModel {
     ApplyTrans(values) {
         for key in ["SourceLanguage", "TargetLanguage", "MyMemoryKey", "CacheSize"]
             this._config.Set("Trans", key, values[key])
+    }
+
+    ApplyOcr(values) {
+        for key in ["Engine", "Language"]
+            this._config.Set("OCR", key, values[key])
     }
 
     ApplyKeymap(layer, rows) {

@@ -1,4 +1,4 @@
-; Shared visual tokens for the overlay surfaces and the Settings window.
+; Shared visual tokens for every Capslock2 surface.
 ; Colors are bare RGB strings so callers can prefix them with "c"/"Background"
 ; for Gui options. UiTheme.Apply switches the dark (default) and light palettes.
 class UiTheme {
@@ -18,8 +18,11 @@ class UiTheme {
     static NavItemH := 34
     static DialogButtonW := 78
     static DialogButtonGap := 8
+    static Brand := "F9CE1D"
+    static OnBrand := "1C1C1C"
+    static BrandText := "F9CE1D"
     static Bg := "282828"
-    static Hover := "3D4A59"
+    static Hover := "304F73"
     static Accent := "4A90D9"
     static OnAccent := "0A1929"
     static Divider := "3E3E3E"
@@ -48,6 +51,7 @@ class UiTheme {
 
     ; Logical (96 DPI) metrics; callers scale by A_ScreenDPI/96.
     static Radius := 8
+    static RadiusSmall := 6
     static PanelWidth := 420
     static ToastWidth := 340
 
@@ -59,8 +63,13 @@ class UiTheme {
     static Apply(theme) {
         light := (theme = "light")
         UiTheme.CurrentTheme := light ? "light" : "dark"
+        ; Brand yellow stays the same in both themes; contrast is guaranteed
+        ; by pairing it with the dark OnBrand ink rather than light text.
+        UiTheme.Brand := "F9CE1D"
+        UiTheme.OnBrand := "1C1C1C"
         if light {
             UiTheme.Bg := "F3F3F3"
+            UiTheme.BrandText := "8A6500"
             UiTheme.Hover := "DCEBFA"
             UiTheme.Accent := "0067C0"
             UiTheme.OnAccent := "FFFFFF"
@@ -89,7 +98,8 @@ class UiTheme {
             UiTheme.AiTableBorder := "C8CDD3"
         } else {
             UiTheme.Bg := "282828"
-            UiTheme.Hover := "3D4A59"
+            UiTheme.BrandText := "F9CE1D"
+            UiTheme.Hover := "304F73"
             UiTheme.Accent := "4A90D9"
             UiTheme.OnAccent := "0A1929"
             UiTheme.Divider := "3E3E3E"

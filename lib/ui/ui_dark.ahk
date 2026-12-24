@@ -64,6 +64,7 @@ class UiDark {
         for hwnd, ctrl in gui {
             try UiDark._Control(ctrl)
         }
+        UiSkin.Apply(gui)
     }
 
     static AfterShow(gui) {
@@ -107,6 +108,10 @@ class UiDark {
                 SendMessage(0x1001, 0, back, hwnd)
                 SendMessage(0x1024, 0, fore, hwnd)
                 SendMessage(0x1026, 0, back, hwnd)
+                ; Settings tables use fixed columns that fit their width. A
+                ; horizontal scrollbar is only visual noise; vertical scrolling
+                ; stays available for long row lists.
+                try DllCall("user32\ShowScrollBar", "Ptr", hwnd, "Int", 0, "Int", 0)
                 header := SendMessage(0x101F, 0, 0, hwnd)
                 if (header and not light) {
                     UiDark._Theme(header, "DarkMode_ItemsView")

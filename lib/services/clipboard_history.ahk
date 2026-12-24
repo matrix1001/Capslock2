@@ -192,6 +192,8 @@ class ClipboardHistory {
             return
         if ClipboardService.HistorySuppressed()
             return
+        if ClipboardService.IsHistoryExcluded()
+            return
         text := ""
         try text := A_Clipboard
         catch

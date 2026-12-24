@@ -60,15 +60,19 @@ TestMain() {
     Assert.False(commentStore.Save().Ok, "comments-only config cannot be overwritten")
     Assert.Contains(FileRead(commentPath, "UTF-8"), "; only comments", "comments-only file untouched")
 
-    ; A zero-byte file has no data to lose and may be initialized.
+    ; A zero-byte existing file can be the transient middle of an external
+    ; truncate-and-write. It must not be replaced by defaults; deleting it is
+    ; the explicit way to request a fresh config.
     emptyPath := caseDir . "\empty.ini"
     emptyFile := FileOpen(emptyPath, "w")
     emptyFile.Close()
     emptyStore := ConfigStore({Path: emptyPath, Explicit: true}, SafetyReporter())
     emptyLoaded := emptyStore.Load()
-    Assert.True(emptyLoaded.Ok, "empty file initialized")
-    Assert.True(FileExist(emptyPath), "empty file written")
-    Assert.Contains(FileRead(emptyPath, "UTF-8"), "[Meta]", "empty file gets defaults")
+    Assert.False(emptyLoaded.Ok, "empty existing file is reported unreadable")
+    Assert.True(emptyStore.ReadFailed(), "empty existing file flags read failure")
+    Assert.True(emptyStore.RefuseWrite(), "empty existing file is read-only")
+    Assert.Equal(FileGetSize(emptyPath), 0, "empty existing file is not overwritten with defaults")
+    Assert.False(emptyStore.Save().Ok, "empty existing file cannot be overwritten")
 
     ; Backup is a safety net: report success and actually copy the file.
     backupPath := caseDir . "\backup.ini"

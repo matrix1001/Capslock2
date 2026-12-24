@@ -474,6 +474,12 @@ TestMain() {
     ui._edit.Value := "翻译"
     ui._RefreshResults()
     Assert.True(LauncherTestFindId(ui._results, "key:keymap:t") > 0, "effective keymap binding is searchable")
+    ui._edit.Value := Strings.T("光标左移")
+    ui._RefreshResults()
+    leftIndex := LauncherTestFindId(ui._results, "key:keymap:h")
+    Assert.True(leftIndex > 0, "readable keymap action labels are searchable")
+    Assert.Equal(ui._results[leftIndex]["Title"], Strings.T("光标左移"),
+        "keymap result uses the shared readable action label")
     ui._edit.Value := "总结"
     ui._RefreshResults()
     Assert.True(LauncherTestFindId(ui._results, "ai:summarize") > 0, "AI action is searchable")
@@ -1178,6 +1184,12 @@ TestMain() {
     Assert.Equal(settingsUi._launcherSnippetRows.Length, 2, "settings loads snippet rows")
     Assert.True(settingsUi._launcherSnippetList.Visible, "snippet section is shown first")
     Assert.Equal(settingsUi._launcherShownSection, 1, "launcher subpage visibility is cached")
+    Assert.Equal(settingsUi._launcherTabButtons.Length, 4, "launcher sections use four shared tab buttons")
+    Assert.Equal(settingsUi._launcherTabButtons[1].Type, "Button", "launcher tabs are real buttons")
+    Assert.Equal(UiSkin._controls[settingsUi._launcherTabButtons[1].Hwnd].Role, "primary",
+        "active launcher tab uses the primary role")
+    Assert.Equal(UiSkin._controls[settingsUi._launcherTabButtons[2].Hwnd].Role, "secondary",
+        "inactive launcher tab uses the secondary role")
     Assert.False(settingsUi._launcherSectionsBuilt[2], "custom-command subpage is built lazily")
     originalFileSearchEnabled := store.Get("FileSearch", "Enabled")
     Assert.Equal(settingsUi._ApplyPending(settingsUi._model), "", "apply with partial launcher subpages succeeds")
@@ -1190,6 +1202,10 @@ TestMain() {
     Assert.Equal(settingsUi._launcherCommandRows.Length, 2, "settings loads custom-command rows on first selection")
     Assert.True(settingsUi._launcherCommandList.Visible, "custom-command section becomes visible")
     Assert.False(settingsUi._launcherSnippetList.Visible, "snippet section is hidden after switching tabs")
+    Assert.Equal(UiSkin._controls[settingsUi._launcherTabButtons[2].Hwnd].Role, "primary",
+        "selected launcher tab role follows the active section")
+    Assert.Equal(UiSkin._controls[settingsUi._launcherTabButtons[1].Hwnd].Role, "secondary",
+        "previously active launcher tab returns to secondary")
     settingsUi._launcherSectionSelect.Value := 1
     settingsUi._ShowLauncherSection(1)
     Assert.Equal(settingsUi._pageHeading.Value, "启动器", "page heading follows the navigation selection")

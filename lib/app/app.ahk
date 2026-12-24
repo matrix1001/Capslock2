@@ -4,6 +4,7 @@ class App {
     reporter := ""
     tasks := ""
     window := ""
+    paste := ""
     clipboard := ""
     process := ""
     http := ""
@@ -18,6 +19,7 @@ class App {
     keymap := ""
     hook := ""
     caps := ""
+    capsHud := ""
     input := ""
     hotkeys := ""
     popup := ""
@@ -41,6 +43,7 @@ class App {
     _startedAt := 0
     _lastReload := 0
     _configWarningCount := 0
+    _lastExternalHwnd := 0
     _appCachePath := ""
     _test := ""
     _adapters := ""
@@ -115,6 +118,7 @@ class App {
         }
 
         this.window := WindowService()
+        this.paste := ProtectedPasteService(this.window)
         this.clipboard := ClipboardService()
         this.process := ProcessService()
         this.http := HttpClient()
@@ -148,7 +152,9 @@ class App {
             (info) => this.input.OnKeyDown(info),
             (info) => this.input.OnKeyUp(info)
         )
-        this.caps := CapsController(this.hook, this.keymap, this.window, this.tasks, this.reporter, this.config)
+        this.caps := CapsController(this.hook, this.keymap, this.window, this.tasks, this.reporter,
+            this.config, "", () => this._OnCapsStateChanged(),
+            (keyName) => this._OnCapsUnbound(keyName))
         this.input := InputService(this.caps)
         this.caps.StartSafety()
         if not IsObject(this.hotkeys)
@@ -161,6 +167,8 @@ class App {
         this.tray := TrayUi(this.commands, this.config, this.managed, this.input, this.reporter)
         this.managed.AddListener(() => this.tray.UpdateState())
         this.tray.Init()
+        this.capsHud := CapsHudUi(this.tasks, this.config, this.keymap, this.window, this.input, this.reporter)
+        this.capsHud.Configure()
         if this._safeMode {
             this.reporter.Info(Strings.T("安全模式：输入钩子和热键已禁用"))
         } else {
@@ -212,6 +220,7 @@ class App {
             "rebuildFileIndex", () => this.RebuildFileIndex(),
             "toggleClipboardHistoryPause", () => this.ToggleClipboardHistoryPause(),
             "settings", () => this.ShowSettings(),
+            "keyHelp", () => this.ShowKeyHelp(),
             "diagnostics", () => this.ShowDiagnostics(),
             "screenshot", () => this.RequestScreenshot(),
             "managedPanel", () => this.ShowManagedPanel(),
@@ -225,6 +234,7 @@ class App {
             "scriptFolder", () => this.OpenScriptFolder(),
             "errorLog", () => this.reporter.OpenLog(),
             "toggleFullScreen", () => this.ToggleFullScreen(),
+            "toggleCapsHud", () => this.ToggleCapsHud(),
             "toggleStartup", () => this.ToggleStartup(),
             "setMsgLevel", (level) => this.SetMsgLevel(level),
             "about", () => this.ShowAbout(),
@@ -237,11 +247,12 @@ class App {
     }
 
     ShowLauncher(hidden := false) {
+        this._HideCapsHud()
         if not IsObject(this.launcher)
             this.launcher := LauncherUi(this.tasks, this.config, this.reporter, this.registry,
                 this.keymap, this.window, this.managed, this.ai, this.commands, this.input,
                 this.hotkeys, this._TouchConfigWatcher.Bind(this), this.fileIndex, this.clipboardHistory,
-                this.aiPopup, this._appCachePath)
+                this.aiPopup, this._appCachePath, this.paste)
         this.launcher.Show(hidden)
     }
 
@@ -312,6 +323,8 @@ class App {
         this.caps.ResetUnboundNotices()
         UiTheme.Apply(this.config.Get("Basic", "Theme"))
         Strings.Init(this.config.Get("Basic", "Language"))
+        if IsObject(this.capsHud)
+            this.capsHud.Configure()
         this.tray.Rebuild()
         ; Panic is registered even in safe mode, so a reload must be able to
         ; move or disable it without a full script reload.
@@ -391,15 +404,64 @@ class App {
     }
 
     ShowSettings() {
+        this._CaptureExternalContext()
+        this._HideCapsHud()
         SettingsGui.Open(SettingsModel(this.config, this.registry, this.window), this.commands, this.reporter,
             this.input, this.tasks, this.hotkeys, this.ai, this.fileIndex, this.clipboardHistory)
     }
 
+    ShowKeyHelp() {
+        this._HideCapsHud()
+        try this.input.ReleaseForInput()
+        contextHwnd := this._KeyHelpContextHwnd()
+        KeyHelpUi.Show(this.keymap, this.window, this.reporter, false, contextHwnd,
+            (section, key) => this.ShowSettingsForKey(section, key))
+    }
+
+    ShowSettingsForKey(section, key := "") {
+        this.ShowSettings()
+        if IsObject(SettingsGui._current)
+            try SettingsGui._current.FocusKeymap(section, key)
+    }
+
+    _CaptureExternalContext() {
+        try {
+            hwnd := this.window.ActiveHwnd()
+            if (not hwnd or not WinExist("ahk_id " . hwnd))
+                return
+            exe := this.window.ExeOf(hwnd)
+            if (exe = "" or this.window.IsOwnExe(exe))
+                return
+            this._lastExternalHwnd := hwnd
+        } catch {
+        }
+    }
+
+    _KeyHelpContextHwnd() {
+        active := 0
+        try active := this.window.ActiveHwnd()
+        if (active and WinExist("ahk_id " . active)) {
+            try {
+                exe := this.window.ExeOf(active)
+                if (exe != "" and not this.window.IsOwnExe(exe)) {
+                    this._lastExternalHwnd := active
+                    return active
+                }
+            } catch {
+            }
+        }
+        if (this._lastExternalHwnd and WinExist("ahk_id " . this._lastExternalHwnd))
+            return this._lastExternalHwnd
+        return 0
+    }
+
     ShowDiagnostics() {
+        this._HideCapsHud()
         DiagnosticsUi.Show(() => this.Snapshot(), this.reporter, () => this.reporter.OpenLog(), () => this.OpenConfigFolder())
     }
 
     RequestScreenshot() {
+        this._HideCapsHud()
         if IsObject(ScreenshotOverlay._current) {
             ScreenshotOverlay._current.Cancel()
             return
@@ -410,6 +472,7 @@ class App {
     }
 
     ShowScreenshot() {
+        this._HideCapsHud()
         if IsObject(ScreenshotOverlay._current) {
             ScreenshotOverlay._current.Cancel()
             return
@@ -425,6 +488,7 @@ class App {
     }
 
     ShowManagedPanel() {
+        this._HideCapsHud()
         if not IsObject(this.panel)
             this.panel := ManagedPanelUi(this.managed, this.tasks, this.reporter, this.commands)
         this.panel.Show()
@@ -482,6 +546,59 @@ class App {
         this.ReloadConfig()
     }
 
+    ToggleCapsHud() {
+        current := this.config.Get("Basic", "ShowCapsHud")
+        this.config.Set("Basic", "ShowCapsHud", current = 0 ? 1 : 0)
+        saved := this.config.Save()
+        if not saved.Ok {
+            this.config.Reload()
+            this.reporter.Warn(Strings.T("保存设置失败：") . saved.Failure.Message, "settings")
+            return
+        }
+        this.ReloadConfig()
+    }
+
+    _OnCapsStateChanged() {
+        if not IsObject(this.tasks)
+            return
+        this.tasks.After("caps.uiRefresh", 1, () => this._RefreshCapsUi())
+    }
+
+    _OnCapsUnbound(keyName) {
+        if not IsObject(this.tasks)
+            return
+        this.tasks.After("caps.unboundUi", 1, () => this._ShowCapsUnbound(keyName))
+    }
+
+    _ShowCapsUnbound(keyName) {
+        if IsObject(this.capsHud)
+            try this.capsHud.ShowUnbound(keyName)
+    }
+
+    _RefreshCapsUi() {
+        this._CaptureExternalContext()
+        if IsObject(this.tray)
+            try this.tray.UpdateState()
+        if IsObject(this.capsHud) {
+            try {
+                if this._CapsHudSuppressed()
+                    this.capsHud.Hide()
+                else
+                    this.capsHud.Sync()
+            }
+        }
+    }
+
+    _CapsHudSuppressed() {
+        return IsObject(ScreenshotOverlay._current) or IsObject(SettingsGui._current)
+            or IsObject(KeyHelpUi._current) or IsObject(DiagnosticsUi._current)
+    }
+
+    _HideCapsHud() {
+        if IsObject(this.capsHud)
+            try this.capsHud.Hide()
+    }
+
     ToggleStartup() {
         current := this.config.Get("Basic", "StartUp")
         this.config.Set("Basic", "StartUp", current = 0 ? 1 : 0)
@@ -509,6 +626,7 @@ class App {
     }
 
     ShowAbout() {
+        this._HideCapsHud()
         AboutUi.Show(Map(
             "Version", AppVersion.Value,
             "AhkVersion", A_AhkVersion,
@@ -595,8 +713,10 @@ class App {
 
     _FirstRunGuideText() {
         guide := Strings.T("按住 Caps，再按 h/j/k/l 移动光标；松开 Caps 后恢复正常输入。") . "`n`n"
+        guide .= Strings.T("Caps 层怎么用：按住 Caps 进入基础层 (BASE)；按住 Caps 时再按 Alt 或 Win，分别进入 Alt 层或 Win 层。双击 Caps 锁定，Esc 或再按 Caps 解锁。当前层没有绑定的键不会传给应用。") . "`n`n"
         guide .= Strings.T("Caps + Space：打开启动器，搜索应用、文件和命令。") . "`n`n"
         guide .= Strings.T("Caps + t：翻译选中的文本。") . "`n`n"
+        guide .= Strings.T("按住 Caps 约 0.3 秒会显示当前层全部键位；按 Caps+/ 打开当前应用的键位速查。") . "`n`n"
         guide .= Strings.T("AI 是可选功能：选中文本后按 Caps + S；需要先在 设置 → AI 配置。不配置也不影响其他功能。") . "`n`n"
         guide .= Strings.T("全部快捷键都可以在 设置 → 键位 中修改。")
         return guide
@@ -616,9 +736,13 @@ class App {
         recommendation := ""
         if not this.config.RefuseWrite()
             recommendation := UpgradeAdvice.KeymapRecommendation(this.config)
-        if IsObject(recommendation) and recommendation.Conflict {
-            notes .= "`n`n" . Format(Strings.T("检测到旧默认的 space=WindowToggleOnTop，但 alt_space 已绑定为 {}；为避免覆盖，没有自动修改键位。"),
-                recommendation.AltValue)
+        if IsObject(recommendation) {
+            if recommendation.SpaceConflict
+                notes .= "`n`n" . Format(Strings.T("检测到旧默认的 space=WindowToggleOnTop，但 alt_space 已绑定为 {}；为避免覆盖，没有自动修改键位。"),
+                    recommendation.AltValue)
+            if recommendation.KeyHelpConflict
+                notes .= "`n`n" . Format(Strings.T("检测到推荐键位 slash=KeyHelp 已被占用为 {}；为避免覆盖，没有自动添加该快捷键。"),
+                    recommendation.KeyHelpValue)
         }
         try {
             if not UiDialog.Message(notes, Format(Strings.T("Capslock2 已更新到 {}"), AppVersion.Value), 0, Strings.T("知道了"))
@@ -629,7 +753,7 @@ class App {
                     oldValue := change.Old = "" ? Strings.T("未绑定") : change.Old
                     prompt .= "  " . change.Key . "：" . oldValue . " → " . change.New . "`n"
                 }
-                prompt .= "`n" . Strings.T("只替换仍是旧默认值的条目，其他键不会改动。现在采纳吗？")
+                prompt .= "`n" . Strings.T("只替换仍是旧默认值的条目，或添加尚未占用的新默认快捷键；其他键不会改动。现在采纳吗？")
                 if UiDialog.Confirm(prompt, Strings.T("推荐键位"), 0, false) {
                     applied := UpgradeAdvice.ApplyKeymap(this.config)
                     if applied.Ok
@@ -647,6 +771,7 @@ class App {
         notes := Strings.T("这次更新的重点：") . "`n`n"
         notes .= "• " . Strings.T("AI 回答可以直接粘贴回原窗口：结果窗里按 Ctrl+Shift+Enter，或点击“粘贴到原窗口”。") . "`n"
         notes .= "• " . Strings.T("置顶可以移到 Caps+Alt+Space，让 Caps+Space 打开启动器；推荐只会替换仍是旧默认值的键位。") . "`n"
+        notes .= "• " . Strings.T("按住 Caps 约 0.3 秒会显示状态条；键位速查可从托盘打开，新配置默认用 Caps+/（旧配置可在推荐键位中加入）。截图工具条的 OCR (O) / AI (A) 和 OCR 结果卡快捷键会直接显示在界面上。") . "`n"
         notes .= "• " . Strings.T("首次使用提示重新整理，更清楚地介绍启动器和可选的 AI。") . "`n`n"
         notes .= Strings.T("你的其他自定义配置不会因这次更新被修改。")
         return notes

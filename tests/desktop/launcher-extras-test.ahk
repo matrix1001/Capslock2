@@ -220,6 +220,12 @@ TestLauncherExtras() {
     Assert.Equal(mdHits[1]["Title"], "notes.md", "filter-only query resolves the expected file")
     Assert.Equal(index.SearchItems("in:" . Chr(34) . "with space" . Chr(34) . " deep")[1]["Title"], "deep-note.txt",
         "quoted path filters can contain spaces")
+    Assert.True(LauncherFileIndex._PathMatchesPart("C:\Users\me\Downloads\report.txt", "Downloads"),
+        "in: matches a path segment")
+    Assert.False(LauncherFileIndex._PathMatchesPart("C:\Users\me\Downloads-old\report.txt", "Downloads"),
+        "in: does not match a longer folder name")
+    Assert.True(LauncherFileIndex._PathMatchesPart("C:\Users\me\with space\deep-note.txt", "with space"),
+        "in: matches a segment containing spaces")
     allTxt := index.SearchItems("ext:txt")
     Assert.True(allTxt.Length >= 4, "extension-only query lists matching text files")
     Assert.True(allTxt[1].Has("IconPath") and allTxt[1]["IconPath"] != "", "file rows carry a shell icon path")
@@ -299,6 +305,19 @@ TestLauncherExtras() {
         A_Clipboard := "clip-event-nontext"
         history._OnClipboardChange(2)
         Assert.Equal(history.Count(), 1, "non-text clipboard change is ignored")
+        A_Clipboard := "clip-event-excluded"
+        AddClipboardFormatDword("ExcludeClipboardContentFromMonitorProcessing", 0)
+        history._OnClipboardChange(1)
+        Assert.Equal(history.Count(), 1, "Windows-excluded clipboard content is not recorded")
+        A_Clipboard := "clip-event-noinclude"
+        AddClipboardFormatDword("CanIncludeInClipboardHistory", 0)
+        history._OnClipboardChange(1)
+        Assert.Equal(history.Count(), 1, "CanIncludeInClipboardHistory=0 is not recorded")
+        A_Clipboard := "clip-event-include"
+        AddClipboardFormatDword("CanIncludeInClipboardHistory", 1)
+        history._OnClipboardChange(1)
+        Assert.Equal(history.Count(), 2, "explicit CanIncludeInClipboardHistory=1 is recorded")
+        history.Remove("clip-event-include")
         ClipboardService.SuppressHistory(1000)
         A_Clipboard := "clip-event-suppressed"
         history._OnClipboardChange(1)
@@ -381,4 +400,30 @@ LongTestPath(path) {
     if (length = 0 or length >= capacity)
         return path
     return StrGet(buf, "UTF-16")
+}
+
+AddClipboardFormatDword(name, value) {
+    opened := false
+    loop 20 {
+        if DllCall("user32\OpenClipboard", "Ptr", 0) {
+            opened := true
+            break
+        }
+        Sleep(15)
+    }
+    if not opened
+        throw Error("OpenClipboard failed")
+    try {
+        clipFormat := DllCall("user32\RegisterClipboardFormatW", "WStr", name, "UInt")
+        memory := DllCall("kernel32\GlobalAlloc", "UInt", 0x2, "UPtr", 4, "Ptr")
+        pointer := DllCall("kernel32\GlobalLock", "Ptr", memory, "Ptr")
+        NumPut("UInt", value, pointer, 0)
+        DllCall("kernel32\GlobalUnlock", "Ptr", memory)
+        if not DllCall("user32\SetClipboardData", "UInt", clipFormat, "Ptr", memory, "Ptr") {
+            DllCall("kernel32\GlobalFree", "Ptr", memory)
+            throw Error("SetClipboardData failed")
+        }
+    } finally {
+        DllCall("user32\CloseClipboard")
+    }
 }

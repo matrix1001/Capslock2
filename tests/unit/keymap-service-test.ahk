@@ -87,5 +87,20 @@ TestMain() {
     keys := service.SuppressedKeys("notepad.exe")
     Assert.Equal(keys.Length, 3, "aliases suppress the normalized key")
 
+    ; A typo in an app layer must not silently fall back to a different base
+    ; action (for example an unintended WindowKill for a misspelled binding).
+    fatalBase := Map("g", "Send(x)", "h", "Send({Left})")
+    brokenOverride := Map("g", "MissingAction()")
+    blocked := KeymapService(registry,
+        FakeConfig(Map("Keymap", fatalBase, "Keymap_code", brokenOverride)), NullReporter())
+    Assert.Equal(blocked.Warnings().Length, 1, "invalid app override still warns")
+    Assert.False(IsObject(blocked.Resolve("code.exe", "g", false, false)),
+        "invalid app override does not inherit the base action")
+    Assert.True(IsObject(blocked.Resolve("code.exe", "h", false, false)),
+        "valid keys in an app layer still inherit their base actions")
+    inherited := blocked.Resolve("notepad.exe", "g", false, false)
+    Assert.True(IsObject(inherited) and inherited.Raw = "Send(x)",
+        "other apps keep the base binding")
+
     Assert.Done()
 }

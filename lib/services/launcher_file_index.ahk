@@ -131,7 +131,7 @@ class LauncherFileIndex {
         if filters.InPaths.Length > 0 {
             lowerPath := entry.Has("PathLower") ? entry["PathLower"] : StrLower(entry["Path"])
             for part in filters.InPaths {
-                if InStr(lowerPath, StrLower(part), true) = 0
+                if not LauncherFileIndex._PathMatchesPart(lowerPath, part)
                     return false
             }
         }
@@ -371,6 +371,27 @@ class LauncherFileIndex {
             total += best
         }
         return Max(1, total - Min(StrLen(nameLower), 60))
+    }
+
+    ; `in:Downloads` must match a folder/path segment, not a prefix of an
+    ; unrelated name such as `Downloads-old`.
+    static _PathMatchesPart(path, part) {
+        hay := StrLower(StrReplace("" . path, "/", "\"))
+        needle := StrLower(StrReplace("" . part, "/", "\"))
+        needle := RTrim(LTrim(Trim(needle), "\"), "\")
+        if (needle = "")
+            return true
+        pos := 1
+        while (found := InStr(hay, needle, true, pos)) {
+            before := found = 1 ? "" : SubStr(hay, found - 1, 1)
+            afterPos := found + StrLen(needle)
+            after := afterPos > StrLen(hay) ? "" : SubStr(hay, afterPos, 1)
+            if ((before = "" or before = "\" or before = ":")
+                and (after = "" or after = "\"))
+                return true
+            pos := found + 1
+        }
+        return false
     }
 
     static _BeforeCandidate(a, b) {

@@ -11,6 +11,7 @@ docs/*
 !docs/guide.md
 !docs/guide-en.md
 !docs/performance.md
+!docs/ui-design.md
 
 # Scratch space: probes, one-off results, drafts. Never committed.
 temp/

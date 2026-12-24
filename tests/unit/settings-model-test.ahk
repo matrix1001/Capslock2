@@ -9,6 +9,7 @@
 #Include ..\..\lib\core\layers.ahk
 #Include ..\..\lib\core\registry.ahk
 #Include ..\..\lib\services\config_store.ahk
+#Include ..\..\lib\services\keymap.ahk
 #Include ..\..\lib\services\launcher_snippets.ahk
 #Include ..\..\lib\services\launcher_shortcuts.ahk
 #Include ..\..\lib\ui\settings_model.ahk
@@ -38,6 +39,7 @@ TestMain() {
     Assert.True(model.Basic().Has("PythonTimeout"), "python timeout exposed")
     Assert.True(model.Basic().Has("Language"), "language exposed")
     Assert.True(model.Basic().Has("PanicHotkey"), "panic hotkey exposed")
+    Assert.True(model.Basic().Has("ShowCapsHud"), "HUD toggle exposed")
     Assert.True(model.Trans().Has("SourceLanguage"), "trans values")
     Assert.True(model.Trans().Has("CacheSize"), "cache size exposed")
     Assert.True(model.Ai().Has("BaseUrl"), "AI values exposed")
@@ -65,6 +67,10 @@ TestMain() {
     Assert.True(errors.Length > 0, "unknown adapter rejected")
     errors := model.ValidateKeymap(Map("Keymap", [["h", "Send({Left})"], ["H", "Send({Right})"]]))
     Assert.True(errors.Length > 0, "duplicate key rejected")
+    errors := model.ValidateKeymap(Map("Keymap", [["Escape", "Send({Left})"], ["esc", "Send({Right})"]]))
+    Assert.True(errors.Length > 0, "normalized duplicate key rejected")
+    errors := model.ValidateKeymap(Map("Keymap", [["-", "Send({Left})"], ["minus", "Send({Right})"]]))
+    Assert.True(errors.Length > 0, "punctuation alias duplicate rejected")
 
     model.ApplyKeymap("Keymap", [["h", "Send({Right})"]])
     basics := model.Basic()
@@ -75,6 +81,7 @@ TestMain() {
     basics["SettingMonitor"] := 0
     basics["DoubleTapLatch"] := 0
     basics["DoubleTapMs"] := 450
+    basics["ShowCapsHud"] := 0
     basics["Python"] := "C:\Python\python.exe"
     basics["PythonTimeout"] := 20
     basics["Proxy"] := "force"
@@ -188,6 +195,7 @@ TestMain() {
     store2.Load()
     Assert.Equal(store2.GetRaw("Keymap", "h"), "Send({Right})", "keymap persisted")
     Assert.Equal(store2.Get("Basic", "DoubleTapMs"), 450, "basic persisted")
+    Assert.Equal(store2.Get("Basic", "ShowCapsHud"), 0, "HUD toggle persisted")
     Assert.Equal(store2.Get("Basic", "Proxy"), "force", "proxy persisted")
     Assert.Equal(store2.Get("Basic", "ShortPress"), "Send(^{Space})", "short press persisted")
     Assert.Equal(store2.Get("Basic", "PythonTimeout"), 20, "python timeout persisted")

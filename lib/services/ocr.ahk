@@ -1,6 +1,9 @@
-; Screenshot OCR: DeepSeek OCR API first, Windows.Media.Ocr as the offline
-; fallback. The service owns one active job: the cropped image, temp files,
-; async HTTP request and polling timer are all released on completion or cancel.
+; Screenshot OCR. The default is the on-device Windows.Media.Ocr engine and
+; never uploads the screenshot. The explicit cloud mode uses the DeepSeek OCR
+; endpoint (official DeepSeek only) and can fall back to local OCR; the result
+; records that fallback so the UI can show it. The service owns one active job:
+; the cropped image, temp files, async HTTP request and polling timer are all
+; released on completion or cancel.
 class OcrService {
     static TimerName := "ocr.poll"
     static PollMs := 80
@@ -59,11 +62,16 @@ class OcrService {
             this._Finish({Ok: false, Message: saved.Failure.Message, CloudError: ""})
             return true
         }
-        if (Trim(this._config.Get("AI", "ApiKey")) != "") {
+        plan := OcrService.Plan(this._config)
+        if (plan.Engine = "cloud") {
+            if not OcrService.CloudAvailable(this._config) {
+                this._Finish({Ok: false, Message: Strings.T("云端 OCR 需要官方 DeepSeek 地址和 API Key；请在设置中选择本机 OCR 或补齐配置。"), CloudError: ""})
+                return true
+            }
             if not this._StartCloud()
-                this._StartLocal()
+                this._StartLocal(plan.LanguageTag)
         } else {
-            this._StartLocal()
+            this._StartLocal(plan.LanguageTag)
         }
         if this._busy
             this._tasks.Every(OcrService.TimerName, OcrService.PollMs, this._Poll.Bind(this))
@@ -112,7 +120,7 @@ class OcrService {
         return true
     }
 
-    _StartLocal() {
+    _StartLocal(languageTag := "") {
         this._phase := "local"
         this._localExitAt := 0
         try {
@@ -123,8 +131,8 @@ class OcrService {
                 throw Error(Strings.T("无法写入本机 OCR 脚本"))
             worker.Write(OcrService.WorkerScript())
             worker.Close()
-            languageTag := Strings.Resolve(this._config.Get("Basic", "Language")) = "en"
-                ? "en-US" : "zh-Hans-CN"
+            if (languageTag = "")
+                languageTag := OcrService.Plan(this._config).LanguageTag
             command := 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "'
                 . this._workerPath . '" -InputPath "' . this._imagePath
                 . '" -OutputPath "' . this._localOut . '" -LanguageTag ' . languageTag
@@ -276,6 +284,41 @@ class OcrService {
         if RegExMatch(base, "i)/v1$")
             return Result.Success(base . "/tools/ocr")
         return Result.Success(base . "/v1/tools/ocr")
+    }
+
+    ; Keep the OCR privacy decision separate from the AI settings. Only the
+    ; explicit cloud mode can upload, and it only supports DeepSeek's OCR API.
+    static Plan(config) {
+        engine := "local"
+        try engine := Trim(config.Get("OCR", "Engine"))
+        catch
+            engine := "local"
+        if (engine != "cloud")
+            engine := "local"
+        language := "auto"
+        try language := Trim(config.Get("OCR", "Language"))
+        catch
+            language := "auto"
+        if (language = "" or language = "auto") {
+            uiLanguage := ""
+            try uiLanguage := Strings.Resolve(config.Get("Basic", "Language"))
+            catch
+                uiLanguage := ""
+            language := uiLanguage = "en" ? "en-US" : "zh-Hans-CN"
+        }
+        if (language != "zh-Hans-CN" and language != "en-US")
+            language := "zh-Hans-CN"
+        return {Engine: engine, LanguageTag: language}
+    }
+
+    static CloudAvailable(config) {
+        try {
+            if (Trim(config.Get("AI", "ApiKey")) = "")
+                return false
+            return AiService.IsOfficialDeepSeek(config.Get("AI", "BaseUrl"))
+        } catch {
+            return false
+        }
     }
 
     static BuildMultipart(filePath) {

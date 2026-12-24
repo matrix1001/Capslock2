@@ -15,6 +15,7 @@ class TrayUi {
     _managedTopLabel := ""
     _managedLabels := Map()
     _suspendLabel := ""
+    _capsHudItem := ""
     _iconPaths := Map()
 
     __New(commands, config, managed, input, reporter) {
@@ -85,6 +86,7 @@ class TrayUi {
 
         A_TrayMenu.Add(Strings.T("设置..."), (*) => this._Run("settings"))
         A_TrayMenu.Add(Strings.T("Caps 启动器..."), (*) => this._Run("launcher"))
+        A_TrayMenu.Add(Strings.T("键位速查..."), (*) => this._Run("keyHelp"))
         A_TrayMenu.Add(Strings.T("截图..."), (*) => this._Run("screenshot"))
         A_TrayMenu.Add(Strings.T("恢复启动器居中"), (*) => this._Run("resetLauncherPosition"))
         this._BuildManagedMenu()
@@ -158,6 +160,8 @@ class TrayUi {
     _BuildOptionsMenu() {
         this._optionsMenu := Menu()
         this._optionsMenu.Add(Strings.T("全屏时禁用"), (*) => this._Run("toggleFullScreen"))
+        this._capsHudItem := Strings.T("显示 Caps 状态提示")
+        this._optionsMenu.Add(this._capsHudItem, (*) => this._Run("toggleCapsHud"))
         this._optionsMenu.Add(Strings.T("开机启动"), (*) => this._Run("toggleStartup"))
         this._optionsMenu.Add(Strings.T("以管理员身份运行"), (*) => this._Run("relaunchAdmin"))
         this._optionsMenu.Add()
@@ -215,7 +219,7 @@ class TrayUi {
         state := this._input.IsSuspended() ? Strings.T("已暂停") : Strings.T("运行中")
         content := Format(Strings.T("Capslock2 - {}"), state) . "`n"
         content .= Strings.T("配置：") . TrayUi.ShortPath(this._config.Path()) . "`n"
-        layer := Strings.Layer(this._input.CurrentLayer())
+        layer := Strings.LayerWithCode(this._input.CurrentLayer())
         latch := this._input.IsLatched() ? Strings.T("（锁定）") : ""
         hook := Strings.Hook(this._input.HookStatus())
         content .= Format(Strings.T("修饰层：{}"), layer) . latch
@@ -230,6 +234,17 @@ class TrayUi {
     _SyncMenuState() {
         if not this._ready
             return
+
+        hudEnabled := true
+        try hudEnabled := this._config.Get("Basic", "ShowCapsHud") ? true : false
+        if IsObject(this._optionsMenu) and this._capsHudItem != "" {
+            try {
+                if hudEnabled
+                    this._optionsMenu.Check(this._capsHudItem)
+                else
+                    this._optionsMenu.Uncheck(this._capsHudItem)
+            }
+        }
 
         suspendText := this._SuspendText()
         if (suspendText != this._suspendLabel) {

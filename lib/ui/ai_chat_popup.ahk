@@ -570,9 +570,9 @@ class AiChatPopup {
         this._RoundCtrl(this._composerPanel, metrics["PanelW"], metrics["PanelH"],
             Max(1, metrics["Radius"] - metrics["Edge"]))
         if this._flatComposer {
-            g.SetFont("s8 bold c" . UiTheme.BadgeText, UiTheme.Font)
+            g.SetFont("s8 bold c" . UiTheme.OnBrand, UiTheme.Font)
             this._composerChip := g.Add("Text", Format("x{} y0 w{} h{} +0x1 +0x200 +0x80 Background{}",
-                metrics["ChipX"], metrics["ChipW"], metrics["ChipH"], UiTheme.BadgeBg), "Caps")
+                metrics["ChipX"], metrics["ChipW"], metrics["ChipH"], UiTheme.Brand), "Caps")
             this._RoundCtrl(this._composerChip, metrics["ChipW"], metrics["ChipH"], Round(5 * scale))
             this._composerChip.OnEvent("Click", this._FocusComposer.Bind(this))
             g.SetFont("s10 c" . UiTheme.TextPrimary, UiTheme.Font)

@@ -74,8 +74,13 @@ class HotkeyBinder {
 
         HotIf((*) => this._input.BlockWinKeys)
         this._contextId := "blockwin"
-        this._Bind("*LWin", (*) => 0)
-        this._Bind("*RWin", (*) => 0)
+        ; A suppressing hook hotkey takes priority over InputHook, so the
+        ; InputHook never sees Win and cannot set _winHeld by itself. Forward
+        ; both edges here, still returning 0 so the Start menu stays blocked.
+        this._Bind("*LWin", this._OnBlockedWinDown.Bind(this, "lwin"))
+        this._Bind("*LWin Up", this._OnBlockedWinUp.Bind(this, "lwin"))
+        this._Bind("*RWin", this._OnBlockedWinDown.Bind(this, "rwin"))
+        this._Bind("*RWin Up", this._OnBlockedWinUp.Bind(this, "rwin"))
         HotIf()
         this._contextId := "default"
     }
@@ -224,14 +229,29 @@ class HotkeyBinder {
 
     _OnCapsDown(*) {
         ; The vk07 trick suppresses the native CapsLock toggle while the layer
-        ; is active. Suspended means "normal CapsLock", so don't send it then.
-        if not this._input.IsSuspended()
-            Send("{Blind}{vk07}")
+        ; can capture. Use SendEvent rather than the default SendInput: SendInput
+        ; temporarily removes AutoHotkey's keyboard hook, so while Caps is held
+        ; (and auto-repeating) native key events can slip through, toggle
+        ; CapsLock, or miss the key-up entirely and leave the layer stuck.
+        ; Suspended and fullscreen-disabled both mean "normal CapsLock", so
+        ; don't swallow it in those cases.
+        if not this._input.ShouldUseNativeCaps()
+            SendEvent("{Blind}{vk07}")
         this._input.OnCapsDown()
     }
 
     _OnCapsUp(*) {
         this._input.OnCapsUp()
+    }
+
+    _OnBlockedWinDown(name, *) {
+        this._input.OnKeyDown({Name: name, Kind: "modifier"})
+        return 0
+    }
+
+    _OnBlockedWinUp(name, *) {
+        this._input.OnKeyUp({Name: name, Kind: "modifier"})
+        return 0
     }
 
     _OnResumeHotkey(*) {

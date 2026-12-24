@@ -25,6 +25,7 @@ class InputService {
     CancelCapture() => this._caps.CancelCapture()
     ReleaseForInput() => this._caps.ReleaseForInput()
     CurrentLayer() => this._caps.CurrentLayer()
+    ShouldUseNativeCaps() => this._caps.ShouldUseNativeCaps()
 
     IsCapturing {
         get {

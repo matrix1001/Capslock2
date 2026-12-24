@@ -90,8 +90,9 @@ TestMain() {
     uiSmoke._ocrResultGui.GetPos(&shortResX, &shortResY, &shortResW, &shortResH)
     Assert.True(shortResH < Round(360 * (A_ScreenDPI / 96)),
         "short OCR text shrinks the result card height")
-    Assert.True(hotkeysFake.Bound.Count = 1 and hotkeysFake.Bound.Has("$esc"),
-        "only Esc hotkey remains while editing the OCR result")
+    Assert.True(hotkeysFake.Bound.Count = 3 and hotkeysFake.Bound.Has("$esc")
+        and hotkeysFake.Bound.Has("$^+c") and hotkeysFake.Bound.Has("$^enter"),
+        "OCR result shortcuts remain while editing the OCR result")
     uiSmoke._ocrResultEdit.Value := "改过的文字"
     if InStr(uiSmoke._ocrResultStatus.Value, "已修改") = 0
         uiSmoke._OnOcrResultEditChanged()

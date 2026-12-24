@@ -1,5 +1,10 @@
 # Regression runner for Capslock2 (Windows PowerShell 5.1+ or PowerShell 7+).
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
+# Default: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
+#   Runs /validate, the four structural gates, and the safe tests under tests/unit.
+# Completion only: add -IncludeDesktop
+#   Also runs tests\desktop: tests that may show full-screen overlays, modal
+#   dialogs or visible popups, or that replace the shared clipboard. These can
+#   briefly make the desktop unusable, so they are intentionally opt-in.
 #
 # Every AHK invocation gets /ErrorStdOut so load/runtime errors are text, not a
 # modal dialog, and runs as a directly started child process with captured
@@ -10,7 +15,8 @@
 # "DONE <executed assertions>" line with a positive count, and no lines after
 # DONE.
 param(
-    [int]$TimeoutSeconds = 60
+    [int]$TimeoutSeconds = 60,
+    [switch]$IncludeDesktop
 )
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -241,12 +247,24 @@ $results += Test-Structural 'structure/hotkeys' '(?<![\w])Hot(key|If)\s*\(' @((J
 $results += Test-Structural 'structure/no-runwait' 'RunWait'
 $results += Test-BareDllCall
 
+$testFiles = @()
 foreach ($file in (Get-ChildItem (Join-Path $PSScriptRoot 'unit') -Filter '*-test.ahk' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    $testFiles += [pscustomobject]@{ Script = $file; Name = 'unit/' + $file.Name }
+}
+$desktopFiles = @(Get-ChildItem (Join-Path $PSScriptRoot 'desktop') -Filter '*-test.ahk' -ErrorAction SilentlyContinue | Sort-Object Name)
+if ($IncludeDesktop) {
+    foreach ($file in $desktopFiles) {
+        $testFiles += [pscustomobject]@{ Script = $file; Name = 'desktop/' + $file.Name }
+    }
+}
+
+foreach ($item in $testFiles) {
+    $file = $item.Script
     $resultPath = Join-Path $file.DirectoryName ($file.Name + '.result.txt')
     if (Test-Path -LiteralPath $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
 
     $r = Invoke-Ahk $file.FullName
-    $name = 'unit/' + $file.Name
+    $name = $item.Name
     if ($r.TimedOut -or $null -eq $r.Code) {
         $results += [pscustomobject]@{ Name = $name; Ok = $false; Detail = $r.Detail }
         continue
@@ -285,6 +303,9 @@ foreach ($r in $results) {
 Write-Host ''
 if ($failed -eq 0) {
     Write-Host ("All {0} checks passed." -f $results.Count) -ForegroundColor Green
+    if (-not $IncludeDesktop -and $desktopFiles.Count -gt 0) {
+        Write-Host ("Desktop tests skipped: {0}. Run with -IncludeDesktop when work is finished." -f $desktopFiles.Count) -ForegroundColor DarkYellow
+    }
     exit 0
 }
 Write-Host ("{0} of {1} checks failed." -f $failed, $results.Count) -ForegroundColor Red

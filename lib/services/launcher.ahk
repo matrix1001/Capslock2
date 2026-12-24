@@ -312,6 +312,17 @@ class LauncherSearch {
             case "pgdn": key := "PgDn"
             case "wheelup": key := "WheelUp"
             case "wheeldown": key := "WheelDown"
+            case "slash": key := "/"
+            case "minus": key := "-"
+            case "equal": key := "="
+            case "dot": key := "."
+            case "comma": key := ","
+            case "semicolon": key := ";"
+            case "quote": key := "'"
+            case "lbracket": key := "["
+            case "rbracket": key := "]"
+            case "backslash": key := "\"
+            case "backquote": key := "``"
             default: key := StrUpper(SubStr(key, 1, 1)) . SubStr(key, 2)
         }
         return "Caps+" . prefix . key
@@ -939,11 +950,11 @@ class LauncherCatalog {
             action := effective.Binding
             if (action.Adapter.Name = "Palette")
                 continue
-            helpText := Trim(action.Adapter.Help)
+            helpText := KeyHelpModel.Describe(action)
             if (helpText = "")
                 helpText := action.Adapter.Name
             keyLabel := LauncherSearch.KeyLabel(effective.Key)
-            keywordList := [effective.Key, keyLabel, action.Raw, action.Adapter.Name]
+            keywordList := [effective.Key, keyLabel, action.Raw, action.Adapter.Name, helpText]
             for argValue in action.Args
                 keywordList.Push("" . argValue)
             rowItem := this._BaseItem("key:" . StrLower(action.Section) . ":" . StrLower(action.Key),
@@ -1068,6 +1079,10 @@ class LauncherCatalog {
             Map("Id", "settings", "Title", Strings.T("Capslock2 设置…"),
                 "Subtitle", Strings.T("修改 Capslock2 的配置"),
                 "Keywords", ["settings", "config", "sz", "shezhi", Strings.T("设置"), Strings.T("配置")]),
+            Map("Id", "keyHelp", "Title", Strings.T("键位速查…"),
+                "Subtitle", Strings.T("查看当前应用的全部 Caps 键位"),
+                "Keywords", ["keys", "shortcuts", "help", "cheatsheet", Strings.T("快捷键"),
+                    Strings.T("键位速查"), Strings.T("速查")]),
             Map("Id", "diagnostics", "Title", Strings.T("Capslock2 诊断…"),
                 "Subtitle", Strings.T("查看运行状态、配置警告和日志"),
                 "Keywords", ["diagnostics", "doctor", "zd", "zhenduan", Strings.T("诊断"), Strings.T("日志")]),

@@ -159,8 +159,9 @@ TestMain() {
     Assert.True(ScreenshotAiWindowVisible(ui._ocrResultGui.Hwnd), "OCR result card is visible again")
     Assert.Equal(ui._ocrResultEdit.Value, "编辑后的文字", "edited OCR text survives the AI round trip")
     Assert.True(ui._ocrResultDirty, "OCR edited marker survives the AI round trip")
-    Assert.True(ocrHotkeys.Bound.Count = 1 and ocrHotkeys.Bound.Has("$esc"),
-        "only Esc is bound again while OCR result card is active")
+    Assert.True(ocrHotkeys.Bound.Count = 3 and ocrHotkeys.Bound.Has("$esc")
+        and ocrHotkeys.Bound.Has("$^+c") and ocrHotkeys.Bound.Has("$^enter"),
+        "OCR result shortcuts are bound again while OCR result card is active")
     Assert.False(ui._infoShown, "toolbar remains hidden with OCR result card")
     ui._Escape()
     Assert.False(ui._ocrResultOpen, "Esc closes the restored OCR result card")

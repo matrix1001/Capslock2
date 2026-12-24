@@ -26,6 +26,13 @@ class ScreenshotOverlay {
     _infoHintCaption := ""
     _infoCaption := ""
     _infoShown := false
+    _helpGui := ""
+    _helpShown := false
+    _helpX := 0
+    _helpY := 0
+    _helpW := 0
+    _helpH := 0
+    _helpBody := ""
     _copyButton := ""
     _saveButton := ""
     _pinButton := ""
@@ -97,6 +104,7 @@ class ScreenshotOverlay {
     _ocrResultViewButton := ""
     _ocrResultAskAiButton := ""
     _ocrResultCloseButton := ""
+    _ocrResultShortcutHint := ""
     _aiOpen := false
     _aiReturnLayer := ""
     _keys := []
@@ -167,6 +175,7 @@ class ScreenshotOverlay {
             return ""
         }
         ui._Log("click kind=" . kind . " hwnd=" . hwnd . " base=" . ui._gui.Hwnd)
+        ui._HideShortcutHelp()
         isSurface := ui._IsSurfaceWindow(hwnd)
         if (kind = "left" and ui._ocrBusy) {
             if (IsObject(ui._cancelButton) and hwnd = ui._cancelButton.Hwnd) {
@@ -332,7 +341,7 @@ class ScreenshotOverlay {
 
         this._selectionGui := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale", "Capslock2 screenshot selection")
         this._selectionGui.Opt("+Owner" . this._gui.Hwnd)
-        this._selectionGui.BackColor := "4DA3FF"
+        this._selectionGui.BackColor := UiTheme.Accent
         this._selectionGui.Show("NoActivate x0 y0 w1 h1 Hide")
 
         this._dimGui := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x08000000",
@@ -344,38 +353,39 @@ class ScreenshotOverlay {
 
         this._infoGui := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale", "Capslock2 screenshot info")
         this._infoGui.Opt("+Owner" . this._gui.Hwnd)
-        this._infoGui.BackColor := "202020"
-        this._infoGui.SetFont("s12 bold cFFFFFF", "Segoe UI")
+        this._infoGui.BackColor := UiTheme.Bg
+        this._infoGui.SetFont("s12 bold c" . UiTheme.TextPrimary, "Segoe UI")
         this._infoSize := this._infoGui.Add("Text",
             Format("x{} y{} w{} h{}", this._Px(8), this._Px(1), this._Px(170), this._Px(24)), "")
-        this._infoGui.SetFont("s9 cD0D0D0", "Segoe UI")
+        this._infoGui.SetFont("s9 c" . UiTheme.TextSecondary, "Segoe UI")
         this._infoLabel := this._infoGui.Add("Text",
             Format("x{} y{} w{} h{}", this._Px(8), this._Px(25), this._Px(170), this._Px(17.5)), "")
-        this._infoGui.SetFont("s9 cA8A8A8", "Segoe UI")
+        this._infoGui.SetFont("s9 c" . UiTheme.TextMuted, "Segoe UI")
         this._infoHint := this._infoGui.Add("Text",
             Format("x{} y{} w{} h{}", this._Px(8), this._Px(43), this._Px(170), this._Px(18)), "")
-        this._infoGui.SetFont("s9 cFFFFFF", "Segoe UI")
+        this._infoGui.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
         this._copyButton := this._infoGui.Add("Button", this._InfoButtonOptions(185, 34), Strings.T("复制"))
         this._saveButton := this._infoGui.Add("Button", this._InfoButtonOptions(222, 34), Strings.T("保存"))
         this._annotateButton := this._infoGui.Add("Button", this._InfoButtonOptions(259, 34), Strings.T("标注"))
-        this._ocrButton := this._infoGui.Add("Button", this._InfoButtonOptions(296, 34), Strings.T("OCR"))
-        this._aiButton := this._infoGui.Add("Button", this._InfoButtonOptions(333, 34), Strings.T("AI"))
-        this._pinButton := this._infoGui.Add("Button", this._InfoButtonOptions(370, 34), Strings.T("贴图"))
-        this._cancelButton := this._infoGui.Add("Button", this._InfoButtonOptions(407, 34), Strings.T("取消"))
+        this._ocrButton := this._infoGui.Add("Button", this._InfoButtonOptions(296, 64),
+            Strings.T("OCR") . " (O)")
+        this._aiButton := this._infoGui.Add("Button", this._InfoButtonOptions(363, 52),
+            Strings.T("AI") . " (A)")
+        this._pinButton := this._infoGui.Add("Button", this._InfoButtonOptions(418, 34), Strings.T("贴图"))
+        this._cancelButton := this._infoGui.Add("Button", this._InfoButtonOptions(455, 34), Strings.T("取消"))
+        UiSkin.Apply(this._infoGui)
         this._annGui := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale", "Capslock2 annotation bar")
         this._annGui.Opt("+Owner" . this._gui.Hwnd)
-        this._annGui.BackColor := "202020"
-        this._annGui.SetFont("s9 cFFFFFF", "Segoe UI")
+        this._annGui.BackColor := UiTheme.Bg
+        this._annGui.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
         for spec in [["rect", Strings.T("矩形")], ["arrow", Strings.T("箭头")], ["text", Strings.T("文字")],
             ["blur", Strings.T("模糊")]] {
             toolName := spec[1]
             toolText := spec[2]
             btnX := this._Px(6) + (this._annButtons.Count * this._Px(51))
             this._annLabels[toolName] := toolText
-            this._annButtons[toolName] := this._annGui.Add("Text",
-                Format("x{} y{} w{} h{}", btnX, this._Px(3.5), this._Px(48), this._Px(19))
-                . " +0x1 +0x200 +0x80 +0x100 Border BackgroundF0F0F0", toolText)
-            this._annButtons[toolName].SetFont("s9 c000000", "Segoe UI")
+            this._annButtons[toolName] := this._annGui.Add("Button",
+                Format("x{} y{} w{} h{}", btnX, this._Px(3.5), this._Px(48), this._Px(19)), toolText)
         }
         this._annUndoButton := this._annGui.Add("Button",
             Format("x{} y{} w{} h{}", this._Px(210), this._Px(3.5), this._Px(32), this._Px(19)),
@@ -383,11 +393,12 @@ class ScreenshotOverlay {
         this._annDoneButton := this._annGui.Add("Button",
             Format("x{} y{} w{} h{}", this._Px(246), this._Px(3.5), this._Px(64), this._Px(19)),
             Strings.T("完成标注"))
+        UiSkin.Apply(this._annGui)
         this._annGui.Show("NoActivate x0 y0 w1 h1 Hide")
         this._annPreviewGui := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x08000000",
             "Capslock2 annotation preview")
         this._annPreviewGui.Opt("+Owner" . this._gui.Hwnd)
-        this._annPreviewGui.BackColor := "FFB020"
+        this._annPreviewGui.BackColor := UiTheme.Brand
         this._annPreviewGui.Show("NoActivate x0 y0 w1 h1 Hide")
         try WinSetTransparent(90, this._annPreviewGui.Hwnd)
         this._handleGuis := []
@@ -395,14 +406,14 @@ class ScreenshotOverlay {
             handle := Gui("-Caption +Border +AlwaysOnTop +ToolWindow -DPIScale +E0x08000020",
                 "Capslock2 screenshot handle")
             handle.Opt("+Owner" . this._selectionGui.Hwnd)
-            handle.BackColor := "FFFFFF"
+            handle.BackColor := UiTheme.Brand
             handle.Show("NoActivate x0 y0 w1 h1 Hide")
             this._handleGuis.Push(handle)
         }
         this._magGui := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x08000020",
             "Capslock2 screenshot magnifier")
         this._magGui.Opt("+Owner" . this._gui.Hwnd)
-        this._magGui.BackColor := "4DA3FF"
+        this._magGui.BackColor := UiTheme.Accent
         this._magPicture := this._magGui.Add("Picture", "x2 y2 w1 h1")
         this._magGui.Show("NoActivate x0 y0 w1 h1 Hide")
         this._Log("windows base=" . this._gui.Hwnd . " selection=" . this._selectionGui.Hwnd
@@ -414,8 +425,13 @@ class ScreenshotOverlay {
             this._BindKey("$^c", this.CopySelection.Bind(this))
             this._BindKey("$^s", this.SaveSelection.Bind(this))
             this._BindKey("$Backspace", this._ClearSelection.Bind(this))
+            this._BindKey("$F1", this._ToggleShortcutHelp.Bind(this))
             this._BindKey("$Tab", this._CycleWindowSnap.Bind(this))
             this._BindKey("$c", this.CopyColor.Bind(this))
+            this._BindKey("$o", this._StartOcr.Bind(this))
+            this._BindKey("$a", this._StartAi.Bind(this, "image"))
+            this._BindKey("$^+c", this._CopyOcrAll.Bind(this))
+            this._BindKey("$^Enter", this._StartAi.Bind(this, "ocr"))
             this._BindKey("$Left", this._Nudge.Bind(this, -1, 0))
             this._BindKey("$Right", this._Nudge.Bind(this, 1, 0))
             this._BindKey("$Up", this._Nudge.Bind(this, 0, -1))
@@ -463,6 +479,71 @@ class ScreenshotOverlay {
             try this._hotkeys.TempBind(key, this._hotkeyFns[key])
     }
 
+    _BindOcrResultKeys() {
+        if not IsObject(this._hotkeys)
+            return
+        try this._hotkeys.TempBind("$^+c", this._CopyOcrAll.Bind(this))
+        try this._hotkeys.TempBind("$^Enter", this._StartAi.Bind(this, "ocr"))
+        try this._hotkeys.TempBind("$Esc", this._Escape.Bind(this))
+    }
+
+    _ToggleShortcutHelp(*) {
+        if this._closed
+            return
+        if this._helpShown {
+            this._HideShortcutHelp()
+            return
+        }
+        this._EnsureShortcutHelp()
+        this._helpGui.Show(Format("NoActivate x{} y{} w{} h{}",
+            this._helpX, this._helpY, this._helpW, this._helpH))
+        this._helpShown := true
+    }
+
+    _HideShortcutHelp() {
+        if not this._helpShown
+            return
+        this._helpShown := false
+        if IsObject(this._helpGui)
+            try this._helpGui.Hide()
+    }
+
+    _EnsureShortcutHelp() {
+        if IsObject(this._helpGui)
+            return
+        scale := A_ScreenDPI / 96
+        pad := Round(18 * scale)
+        helpW := Min(Round(560 * scale), Max(Round(300 * scale), this._width - Round(24 * scale)))
+        g := Gui("-Caption +AlwaysOnTop +ToolWindow -SysMenu -DPIScale +E0x08000020",
+            "Capslock2 screenshot shortcuts")
+        g.Opt("+Owner" . this._gui.Hwnd)
+        g.BackColor := "c" . UiTheme.Bg
+        g.SetFont("s10 bold c" . UiTheme.TextPrimary, UiTheme.Font)
+        g.Add("Text", Format("x{} y{} w{} h{}", pad, pad, helpW - pad * 2, Round(22 * scale)),
+            Strings.T("截图快捷键"))
+        g.SetFont("s10 c" . UiTheme.TextPrimary, UiTheme.Font)
+        body := Strings.T("F1 显示或关闭本帮助") . "`n"
+        body .= Strings.T("方向键 微调选区     Tab 吸附窗口边界     C 复制光标处颜色") . "`n"
+        body .= Strings.T("Enter / Ctrl+C 复制     Ctrl+S 保存 PNG     Backspace 清除选区") . "`n"
+        body .= Strings.T("O 识别文字     A 问 AI") . "`n"
+        body .= Strings.T("标注模式：Esc 或右键返回选区，Backspace 撤销当前标注")
+        this._helpBody := body
+        bodyCtrl := g.Add("Text",
+            Format("x{} y{} w{} +Wrap", pad, pad + Round(30 * scale), helpW - pad * 2), body)
+        bodyH := Max(Round(90 * scale),
+            UiText.TextHeight(body, UiText.FontOf(bodyCtrl), helpW - pad * 2) + Round(4 * scale))
+        bodyCtrl.Move(, , , bodyH)
+        helpH := pad + Round(30 * scale) + bodyH + pad
+        UiFrameBorder(g, helpW, helpH, 0, UiTheme.Divider)
+        mon := UiPlacement.MonitorAt(this._left + this._width // 2, this._top + this._height // 2)
+        MonitorGetWorkArea(mon, &wl, &wt, &wr, &wb)
+        this._helpW := helpW
+        this._helpH := helpH
+        this._helpX := wl + (wr - wl - helpW) // 2
+        this._helpY := wt + (wb - wt - helpH) // 2
+        this._helpGui := g
+    }
+
     _HideForDialog() {
         if IsObject(this._gui)
             try this._gui.Hide()
@@ -505,6 +586,10 @@ class ScreenshotOverlay {
     }
 
     _Escape(*) {
+        if this._helpShown {
+            this._HideShortcutHelp()
+            return
+        }
         if this._annotationDrawing {
             this._annotationCancelled := true
             this._HideAnnotationPreview()
@@ -862,9 +947,9 @@ class ScreenshotOverlay {
             if this._annotations.Length > 0
                 hint := Strings.T("选区已锁定 · 可继续标注")
             else
-                hint := Strings.T("拖边角调整 · 方向键微调")
+                hint := Strings.T("方向键微调 · F1 快捷键")
         } else
-            hint := Strings.T("Esc 取消")
+            hint := Strings.T("Esc 取消 · F1 快捷键")
         if IsObject(this._infoSize) and (sizeText != this._infoSizeCaption) {
             this._infoSize.Value := sizeText
             this._infoSizeCaption := sizeText
@@ -891,7 +976,7 @@ class ScreenshotOverlay {
         if IsObject(this._annotateButton) {
             this._annotateButton.Enabled := this._hasSelection and not this._ocrBusy
         }
-        infoW := Min(this._Px(449), Max(this._Px(150), this._width - this._Px(12)))
+        infoW := Min(this._Px(497), Max(this._Px(150), this._width - this._Px(12)))
         infoH := this._Px(63)
         if (this._hasSelection and IsObject(this._selection)) {
             sel := this._selection
@@ -1107,6 +1192,7 @@ class ScreenshotOverlay {
         if this._ocrBusy or this._ocrResultOpen or this._aiOpen or not this._hasSelection
             or not IsObject(this._selection) or not IsObject(this._shot)
             return
+        this._HideShortcutHelp()
         this._annotationMode := true
         if IsObject(this._infoGui)
             try this._infoGui.Hide()
@@ -1143,8 +1229,9 @@ class ScreenshotOverlay {
         for name, toolButton in this._annButtons
             DllCall("user32\SendMessageW", "Ptr", toolButton.Hwnd, "UInt", 0x000B, "Ptr", 0, "Ptr", 0)
         for name, toolButton in this._annButtons {
-            toolButton.Opt("+Background" . (name = toolName ? "0078D4" : "F0F0F0"))
-            toolButton.SetFont((name = toolName ? "s9 cFFFFFF bold" : "s9 c000000 norm"), "Segoe UI")
+            selected := (name = toolName)
+            UiSkin.SetRole(toolButton, selected ? "primary" : "secondary")
+            toolButton.SetFont(selected ? "s9 bold" : "s9 norm", "Segoe UI")
         }
         for name, toolButton in this._annButtons {
             DllCall("user32\SendMessageW", "Ptr", toolButton.Hwnd, "UInt", 0x000B, "Ptr", 1, "Ptr", 0)
@@ -1452,6 +1539,7 @@ class ScreenshotOverlay {
     CopySelection(*) {
         if this._ocrBusy or this._ocrResultOpen or this._aiOpen
             return
+        this._HideShortcutHelp()
         if not this._hasSelection or not IsObject(this._selection) or not IsObject(this._shot) {
             this._Log("copy_skipped hasSelection=" . this._hasSelection)
             return
@@ -1477,7 +1565,8 @@ class ScreenshotOverlay {
     }
 
     _StartOcr(*) {
-        if this._ocrBusy or this._ocrResultOpen or this._aiOpen or this._closed or not this._hasSelection
+        if this._ocrBusy or this._ocrResultOpen or this._aiOpen or this._closed or this._annotationMode
+            or not this._hasSelection
             or not IsObject(this._selection) or not IsObject(this._shot) or not IsObject(this._ocr)
             return
         this._Log("ocr_begin")
@@ -1520,6 +1609,7 @@ class ScreenshotOverlay {
     _ShowOcrResult(outcome) {
         if this._closed or this._ocrResultOpen or this._aiOpen or not IsObject(this._selection)
             return
+        this._HideShortcutHelp()
         scale := A_ScreenDPI / 96
         sel := this._selection
         resW := Min(Round(540 * scale), this._width - 32)
@@ -1532,10 +1622,14 @@ class ScreenshotOverlay {
         editY := metaY + metaH + Round(8 * scale)
         btnH := Round(24 * scale)
         btnGap := Round(10 * scale)
+        hintH := Round(18 * scale)
+        hintGap := Round(6 * scale)
+        hintFromEdit := Round(10 * scale)
         editW := resW - pad * 2
-        maxEditH := Max(1, maxResH - Round(16 * scale) - btnH - Round(12 * scale) - editY)
+        maxEditH := Max(1, maxResH - Round(16 * scale) - btnH - hintH - hintGap
+            - hintFromEdit - editY)
         measureGui := Gui("-DPIScale")
-        measureGui.SetFont("s10 cFFFFFF", "Segoe UI")
+        measureGui.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
         measureEdit := measureGui.Add("Edit",
             "x0 y0 w10 h10 +Multi +VScroll +Wrap -E0x200 +0x1000", "")
         measuredEditH := UiText.EditHeight(outcome.Text, UiText.FontOf(measureEdit),
@@ -1543,8 +1637,9 @@ class ScreenshotOverlay {
         measureGui.Destroy()
         desiredEditH := Max(Round(70 * scale), measuredEditH + Round(10 * scale))
         editH := Min(maxEditH, desiredEditH)
-        resH := editY + editH + Round(12 * scale) + btnH + Round(16 * scale)
+        resH := editY + editH + hintFromEdit + hintH + hintGap + btnH + Round(16 * scale)
         btnY := resH - Round(16 * scale) - btnH
+        hintY := editY + editH + hintFromEdit
         x := this._left + sel.X + sel.W - resW
         x := Max(this._left + 12, Min(this._left + this._width - resW - 12, x))
         y := this._top + sel.Y + sel.H + 12
@@ -1565,19 +1660,19 @@ class ScreenshotOverlay {
 
         g := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale", "Capslock2 OCR result")
         g.Opt("+Owner" . this._gui.Hwnd)
-        g.BackColor := "202020"
+        g.BackColor := UiTheme.Bg
         g.MarginX := 0
         g.MarginY := 0
-        g.SetFont("s11 cFFFFFF bold", "Segoe UI")
+        g.SetFont("s11 c" . UiTheme.TextPrimary . " bold", "Segoe UI")
         g.Add("Text", Format("x{} y{} w{} h{}", pad, titleY, editW, titleH),
             Strings.T("OCR 识别结果"))
-        g.SetFont("s9 cA8A8A8", "Segoe UI")
+        g.SetFont("s9 c" . UiTheme.TextMuted, "Segoe UI")
         this._ocrResultStatus := g.Add("Text",
             Format("x{} y{} w{} h{}", pad, metaY, editW, metaH), this._OcrMetaText())
-        g.SetFont("s10 cFFFFFF", "Segoe UI")
+        g.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
         this._ocrResultEdit := g.Add("Edit",
-            Format("x{} y{} w{} h{} +Multi +VScroll +Wrap -E0x200 +0x1000 +Backgroundc1B1B1B cFFFFFF",
-                pad, editY, editW, editH), outcome.Text)
+            Format("x{} y{} w{} h{} +Multi +VScroll +Wrap -E0x200 +0x1000 +Backgroundc{} c{}",
+                pad, editY, editW, editH, UiTheme.ControlBg, UiTheme.TextPrimary), outcome.Text)
         this._ocrResultEdit.OnEvent("Change", this._OnOcrResultEditChanged.Bind(this))
         DllCall("user32\SendMessageW", "Ptr", this._ocrResultEdit.Hwnd, "UInt", 0x00B1,
             "Ptr", 0, "Ptr", 0, "Ptr")
@@ -1585,9 +1680,13 @@ class ScreenshotOverlay {
         DllCall("user32\ShowScrollBar", "Ptr", this._ocrResultEdit.Hwnd, "Int", 1,
             "Int", needEditScroll ? 1 : 0)
         this._ocrResultPicture := g.Add("Picture",
-            Format("x{} y{} w{} h{} +Backgroundc1B1B1B", pad, editY, editW, editH), "")
+            Format("x{} y{} w{} h{} +Backgroundc{}", pad, editY, editW, editH, UiTheme.ControlBg), "")
         this._ocrResultPicture.Visible := false
-        g.SetFont("s9 cFFFFFF", "Segoe UI")
+        g.SetFont("s9 c" . UiTheme.TextMuted, "Segoe UI")
+        this._ocrResultShortcutHint := g.Add("Text",
+            Format("x{} y{} w{} h{}", pad, hintY, editW, hintH),
+            Strings.T("Ctrl+Shift+C 复制全文 · Ctrl+Enter 问 AI · Esc 关闭"))
+        g.SetFont("s9 c" . UiTheme.TextPrimary, "Segoe UI")
         viewW := Round(92 * scale)
         this._ocrResultViewButton := g.Add("Button",
             Format("x{} y{} w{} h{}", pad, btnY, viewW, btnH), Strings.T("查看原图"))
@@ -1614,7 +1713,8 @@ class ScreenshotOverlay {
         this._ocrResultCloseButton := g.Add("Button",
             Format("x{} y{} w{} h{}", closeX, btnY, closeW, btnH), Strings.T("关闭"))
         this._ocrResultCloseButton.OnEvent("Click", this._CloseOcrResult.Bind(this))
-        UiFrameBorder(g, resW, resH, 0, "3A3A3A")
+        UiFrameBorder(g, resW, resH, 0, UiTheme.CardBorder)
+        UiSkin.Apply(g)
         this._ocrResultGui := g
         try g.Show(Format("NoActivate x{} y{} w{} h{}", x, y, resW, resH))
         catch as err {
@@ -1632,8 +1732,7 @@ class ScreenshotOverlay {
         UiSurface.Round(g.Hwnd, resW, resH, Round(10 * scale))
         UiDragSet(g.Hwnd, 0, 0, resW, Round(70 * scale))
         this._PauseKeys()
-        if IsObject(this._hotkeys)
-            try this._hotkeys.TempBind("$Esc", this._Escape.Bind(this))
+        this._BindOcrResultKeys()
         this._Log(Format("ocr_result_open w={} h={} source={}", resW, resH, outcome.Source))
     }
 
@@ -1817,6 +1916,7 @@ class ScreenshotOverlay {
         this._ocrResultViewButton := ""
         this._ocrResultAskAiButton := ""
         this._ocrResultCloseButton := ""
+        this._ocrResultShortcutHint := ""
     }
 
     _CancelOcr(*) {
@@ -1861,9 +1961,10 @@ class ScreenshotOverlay {
     }
 
     _StartAi(kind, *) {
-        if this._closed or this._aiOpen or this._ocrBusy or not this._hasSelection
+        if this._closed or this._aiOpen or this._ocrBusy or this._annotationMode or not this._hasSelection
             or not IsObject(this._selection) or not IsObject(this._shot) or not IsObject(this._aiStart)
             return
+        this._HideShortcutHelp()
         if (kind = "ocr" and not this._ocrResultOpen) or (kind = "image" and this._ocrResultOpen)
             return
         context := this._MakeAiContext(kind)
@@ -1911,8 +2012,7 @@ class ScreenshotOverlay {
         if (returnLayer = "ocr" and this._ocrResultOpen and IsObject(this._ocrResultGui)) {
             try this._ocrResultGui.Show("NoActivate")
             this._PauseKeys()
-            if IsObject(this._hotkeys)
-                try this._hotkeys.TempBind("$Esc", this._Escape.Bind(this))
+            this._BindOcrResultKeys()
             this._Log("ai_return_ocr_result")
             return
         }
@@ -1926,6 +2026,7 @@ class ScreenshotOverlay {
     PinSelection(*) {
         if this._ocrBusy or this._ocrResultOpen or this._aiOpen
             return
+        this._HideShortcutHelp()
         if not this._hasSelection or not IsObject(this._selection) or not IsObject(this._shot) {
             this._Log("pin_skipped hasSelection=" . this._hasSelection)
             return
@@ -1951,6 +2052,7 @@ class ScreenshotOverlay {
     SaveSelection(*) {
         if this._ocrBusy or this._ocrResultOpen or this._aiOpen
             return
+        this._HideShortcutHelp()
         if not this._hasSelection or not IsObject(this._selection) or not IsObject(this._shot) {
             this._Log("save_skipped hasSelection=" . this._hasSelection)
             return
@@ -2020,13 +2122,15 @@ class ScreenshotOverlay {
             try handle.Destroy()
         }
         this._handleGuis := []
-        for name in ["_annPreviewGui", "_annGui", "_magGui", "_infoGui", "_dimGui", "_selectionGui", "_gui"] {
+        for name in ["_helpGui", "_annPreviewGui", "_annGui", "_magGui", "_infoGui", "_dimGui", "_selectionGui", "_gui"] {
             ownedWindow := this.%name%
             if IsObject(ownedWindow) {
                 try ownedWindow.Destroy()
             }
         }
         this._infoGui := ""
+        this._helpGui := ""
+        this._helpShown := false
         this._infoLabel := ""
         this._infoCaption := ""
         this._infoShown := false

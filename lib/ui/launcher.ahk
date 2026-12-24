@@ -97,6 +97,8 @@ class LauncherUi {
     _actionReturnQuery := ""
     _actionParent := ""
     _prevHwnd := 0
+    _prevPid := 0
+    _pasteService := ""
     _catalog := ""
     _catalogMap := ""
     _pins := []
@@ -154,7 +156,7 @@ class LauncherUi {
     _catalogAppsVersion := 0
     _deferAppsRefresh := false
 
-    __New(tasks, config, reporter, registry, keymap, windowSvc, managedSvc, aiSvc, commands, inputSvc, hotkeys, onSaved, fileIndex := "", clipboardHistory := "", aiPopup := "", appCachePath := "") {
+    __New(tasks, config, reporter, registry, keymap, windowSvc, managedSvc, aiSvc, commands, inputSvc, hotkeys, onSaved, fileIndex := "", clipboardHistory := "", aiPopup := "", appCachePath := "", pasteService := "") {
         this._tasks := tasks
         this._config := config
         this._reporter := reporter
@@ -171,6 +173,7 @@ class LauncherUi {
         this._clipboardHistory := clipboardHistory
         this._aiPopup := aiPopup
         this._appCachePath := appCachePath
+        this._pasteService := IsObject(pasteService) ? pasteService : ProtectedPasteService(windowSvc)
         this._keyHandler := this._OnKeyDown.Bind(this)
         this._ctxHandler := this._OnContextMenu.Bind(this)
         this._moveHandler := this._OnExitSizeMove.Bind(this)
@@ -337,12 +340,18 @@ class LauncherUi {
         if IsObject(this._tasks)
             this._tasks.Cancel("launcher.appsRefresh")
         this._prevHwnd := WinExist("A")
+        this._prevPid := 0
         this._input.ReleaseForInput()
         this._hiddenMode := hidden
-        if hidden
+        if hidden {
             this._prevHwnd := 0
-        else if IsObject(this._fileIndex)
-            this._fileIndex.Warm()
+        } else {
+            if (this._prevHwnd) {
+                try this._prevPid := this._window.PidOf(this._prevHwnd)
+            }
+            if IsObject(this._fileIndex)
+                this._fileIndex.Warm()
+        }
         this._pins := LauncherCatalog.DecodeIds(this._config.Get("Palette", "Pinned"))
         this._recent := LauncherCatalog.DecodeIds(this._config.Get("Palette", "Recent"))
         this._manualPosition := Trim(this._config.Get("Palette", "Position"))
@@ -463,9 +472,9 @@ class LauncherUi {
         chipH := Round(22 * scale)
         chipX := searchX + Round(8 * scale)
         chipY := searchY + (searchH - chipH) // 2
-        g.SetFont("s8 bold c" . UiTheme.BadgeText, UiTheme.Font)
+        g.SetFont("s8 bold c" . UiTheme.OnBrand, UiTheme.Font)
         chip := g.Add("Text", Format("x{} y{} w{} h{} +0x1 +0x200 +0x80 Background{}",
-            chipX, chipY, chipW, chipH, UiTheme.BadgeBg), "Caps")
+            chipX, chipY, chipW, chipH, UiTheme.Brand), "Caps")
         this._RoundControl(chip, chipW, chipH, Round(5 * scale))
         this._searchChip := chip
 
@@ -1787,7 +1796,7 @@ class LauncherUi {
             actions.Push(this._ActionItem(Strings.T("复制文本"), rowItem["Title"], Strings.T("复制"),
                 this._CopyText.Bind(this, rowItem["ClipText"])))
             actions.Push(this._ActionItem(Strings.T("粘贴到来源窗口"), rowItem["Title"], Strings.T("粘贴"),
-                this._PasteClipToSource.Bind(this, rowItem, this._prevHwnd)))
+                this._PasteClipToSource.Bind(this, rowItem, this._prevHwnd, this._prevPid)))
             actions.Push(this._ActionItem(Strings.T("删除此条"), rowItem["Title"], Strings.T("删除"),
                 this._RemoveClipItem.Bind(this, rowItem)))
             return actions
@@ -1878,16 +1887,17 @@ class LauncherUi {
             return
         }
         sourceHwnd := this._prevHwnd
+        sourcePid := this._prevPid
         if (chosen["Stable"])
             this._Remember(chosen)
         this._Close(false)
-        this._ActivateRow(chosen, sourceHwnd)
+        this._ActivateRow(chosen, sourceHwnd, sourcePid)
     }
 
     ; Execute a launcher row. The caller is responsible for closing any open
     ; launcher UI first; PalettePin uses this with the current foreground window
     ; as the source so a shortcut has the same effect as Enter on the row.
-    _ActivateRow(chosen, sourceHwnd := 0) {
+    _ActivateRow(chosen, sourceHwnd := 0, sourcePid := 0) {
         kind := chosen["Kind"]
 
         if (kind = "window" or kind = "quick") {
@@ -1932,7 +1942,7 @@ class LauncherUi {
         ; Commands, AI actions, managed processes and keymap bindings need the
         ; original window focused again before the existing adapter runs.
         this._RestoreSource(sourceHwnd)
-        this._tasks.After("launcher.after", 30, this._AfterCloseAction.Bind(this, chosen))
+        this._tasks.After("launcher.after", 30, this._AfterCloseAction.Bind(this, chosen, sourceHwnd, sourcePid))
     }
 
     ; Run the Nth currently available pinned item without opening the palette.
@@ -1963,10 +1973,14 @@ class LauncherUi {
         if chosen["Stable"]
             this._Remember(chosen)
         sourceHwnd := 0
+        sourcePid := 0
         try sourceHwnd := this._window.ActiveHwnd()
         catch
             sourceHwnd := 0
-        this._ActivateRow(chosen, sourceHwnd)
+        try sourcePid := this._window.PidOf(sourceHwnd)
+        catch
+            sourcePid := 0
+        this._ActivateRow(chosen, sourceHwnd, sourcePid)
         return true
     }
 
@@ -2415,15 +2429,16 @@ class LauncherUi {
         rowItem := Map("Kind", "ai", "AiAssistant", true, "AiPrompt", query,
             "AiPromptSend", sendNow, "Stable", false)
         sourceHwnd := this._prevHwnd
+        sourcePid := this._prevPid
         this._Close(false)
-        this._ActivateRow(rowItem, sourceHwnd)
+        this._ActivateRow(rowItem, sourceHwnd, sourcePid)
     }
 
-    _AfterCloseAction(rowItem) {
+    _AfterCloseAction(rowItem, sourceHwnd := 0, sourcePid := 0) {
         try {
             kind := rowItem["Kind"]
             if (kind = "snippet") {
-                this._PasteText(LauncherSnippets.Expand(rowItem["SnippetText"]))
+                this._PasteText(LauncherSnippets.Expand(rowItem["SnippetText"]), sourceHwnd, sourcePid)
             } else if (kind = "tool") {
                 if rowItem.Has("CopyText")
                     this._CopyText(rowItem["CopyText"])
@@ -2650,13 +2665,12 @@ class LauncherUi {
         this._CopyText(LauncherSnippets.Expand(rowItem["SnippetText"]))
     }
 
-    _PasteText(text) {
-        LauncherActions.PasteText(text, this._reporter)
+    _PasteText(text, sourceHwnd := 0, sourcePid := 0) {
+        LauncherActions.PasteText(text, this._reporter, this._pasteService, sourceHwnd, sourcePid)
     }
 
-    _PasteClipToSource(rowItem, sourceHwnd) {
-        this._RestoreSource(sourceHwnd)
-        this._PasteText(rowItem["ClipText"])
+    _PasteClipToSource(rowItem, sourceHwnd, sourcePid := 0) {
+        this._PasteText(rowItem["ClipText"], sourceHwnd, sourcePid)
     }
 
     _RemoveClipItem(rowItem) {
@@ -2842,6 +2856,7 @@ class LauncherUi {
         this._actionReturnMode := "home"
         this._actionAll := []
         this._prevHwnd := 0
+        this._prevPid := 0
         this._hiddenMode := false
         this._uiShown := false
         this._lastClickTick := 0

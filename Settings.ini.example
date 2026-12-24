@@ -8,6 +8,7 @@ Admin=0
 DisableOnFullScreen=1
 DoubleTapLatch=1
 DoubleTapMs=300
+ShowCapsHud=1
 Language=auto
 PanicHotkey=^!+Esc
 Proxy=
@@ -27,6 +28,13 @@ CacheSize=50
 MyMemoryKey=
 SourceLanguage=en
 TargetLanguage=zh-CN
+
+[OCR]
+; local = this PC only (never uploads the screenshot)
+; cloud = official DeepSeek OCR only (requires [AI] ApiKey and endpoint)
+Engine=local
+; auto = follow the UI language, or choose zh-Hans-CN / en-US
+Language=auto
 
 [AI]
 ApiKey=
@@ -118,6 +126,7 @@ p=Send({Blind}{PgDn})
 right=Send({Blind}#^{Right})
 s=AiMenu
 space=Palette
+slash=KeyHelp
 alt_space=WindowToggleOnTop
 t=TranslateSelected
 tab=SameWindowSwitch

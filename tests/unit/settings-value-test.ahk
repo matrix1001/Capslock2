@@ -18,6 +18,7 @@
 #Include ..\..\lib\ui\ui_placement.ahk
 #Include ..\..\lib\ui\ui_text.ahk
 #Include ..\..\lib\ui\ui_motion.ahk
+#Include ..\..\lib\ui\ui_skin.ahk
 #Include ..\..\lib\ui\ui_dark.ahk
 #Include ..\..\lib\ui\keymap_dialog.ahk
 #Include ..\..\lib\ui\settings_gui.ahk
@@ -74,6 +75,25 @@ TestMain() {
     Assert.Equal(SettingsGui.LanguageIndex("en"), 3, "language index en")
     Strings.Init("en")
     Assert.Equal(SettingsGui.LanguageMode(FakeDdl("中文", 3)), "en", "stale language label maps by index")
+    Strings.Init("zh")
+
+    ; OCR engine and language are translatable DropDownLists too; values are
+    ; mapped by index so a language switch cannot change what gets saved.
+    Assert.Equal(SettingsGui.OcrEngineMode(FakeDdl("仅本机（不上传）", 1)), "local", "OCR local engine")
+    Assert.Equal(SettingsGui.OcrEngineMode(FakeDdl("DeepSeek 云端 OCR", 2)), "cloud", "OCR cloud engine")
+    Assert.Equal(SettingsGui.OcrEngineIndex("local"), 1, "OCR local index")
+    Assert.Equal(SettingsGui.OcrEngineIndex("cloud"), 2, "OCR cloud index")
+    Assert.Equal(SettingsGui.OcrLanguageMode(FakeDdl("跟随界面语言", 1)), "auto", "OCR language auto")
+    Assert.Equal(SettingsGui.OcrLanguageMode(FakeDdl("简体中文", 2)), "zh-Hans-CN", "OCR language zh")
+    Assert.Equal(SettingsGui.OcrLanguageMode(FakeDdl("English", 3)), "en-US", "OCR language en")
+    Assert.Equal(SettingsGui.OcrLanguageIndex("auto"), 1, "OCR language auto index")
+    Assert.Equal(SettingsGui.OcrLanguageIndex("zh-Hans-CN"), 2, "OCR language zh index")
+    Assert.Equal(SettingsGui.OcrLanguageIndex("en-US"), 3, "OCR language en index")
+    Strings.Init("en")
+    Assert.Equal(SettingsGui.OcrEngineMode(FakeDdl("DeepSeek 云端 OCR", 2)), "cloud",
+        "stale OCR engine label still maps by index")
+    Assert.Equal(SettingsGui.OcrLanguageMode(FakeDdl("简体中文", 2)), "zh-Hans-CN",
+        "stale OCR language label still maps by index")
     Strings.Init("zh")
 
     ; Panic presets: index maps to a fixed hotkey string; a custom INI value has

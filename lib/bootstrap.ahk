@@ -32,6 +32,7 @@
 #Include services\translate.ahk
 #Include services\ai.ahk
 #Include services\ocr.ahk
+#Include services\protected_paste.ahk
 #Include services\ai_apply.ahk
 #Include services\update_checker.ahk
 #Include services\python.ahk
@@ -42,6 +43,7 @@
 #Include services\launcher_shortcuts.ahk
 #Include services\launcher_file_index.ahk
 #Include services\clipboard_history.ahk
+#Include services\key_help.ahk
 
 #Include ui\strings.ahk
 #Include ui\strings_settings.ahk
@@ -52,6 +54,7 @@
 #Include ui\ui_placement.ahk
 #Include ui\ui_text.ahk
 #Include ui\ui_motion.ahk
+#Include ui\ui_skin.ahk
 #Include ui\ui_dark.ahk
 #Include ui\screenshot_pin.ahk
 #Include ui\screenshot_overlay.ahk
@@ -68,6 +71,8 @@
 #Include ui\settings_model.ahk
 #Include ui\keymap_dialog.ahk
 #Include ui\settings_gui.ahk
+#Include ui\key_help.ahk
+#Include ui\caps_hud.ahk
 #Include ui\tray.ahk
 
 #Include app\tasks.ahk

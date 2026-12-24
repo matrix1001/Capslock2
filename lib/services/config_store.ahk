@@ -45,22 +45,21 @@ class ConfigStore {
             return {Ok: true, Created: true, Warnings: this._warnings, Refused: false, ReadFailed: false}
         }
 
-        ; An existing but empty file is safe to initialize: there is no data to
-        ; lose. A non-empty file that cannot be parsed is different and must not
-        ; be replaced by defaults (that used to wipe user settings + .bak).
+        ; An existing but empty file may be the transient middle of an external
+        ; truncate-and-write. Treat it like any other unreadable config instead
+        ; of writing defaults over it: only a missing file is a safe new config.
+        ; The user can delete an intentionally emptied file to reset it.
         try
             size := FileGetSize(this._path)
         catch
             size := -1
         if (size = 0) {
-            defaults := this._Defaults()
-            this._raw := defaults.Data
-            this._sectionOrder := defaults.Order
+            this._raw := Map()
             this._ApplyRaw()
-            saved := this.Save()
-            if not saved.Ok
-                this._Warn("write", "", "", Strings.T("无法初始化配置：") . saved.Failure.Message)
-            return {Ok: true, Created: true, Warnings: this._warnings, Refused: false, ReadFailed: false}
+            this._refuseWrite := true
+            this._readFailed := true
+            this._Warn("read_failed", "", "", Strings.T("配置文件为空或正在被外部写入；保存已禁用。若并非有意清空，请用 .bak 备份恢复，或删除此文件后重启以生成默认配置。"))
+            return {Ok: false, Created: false, Warnings: this._warnings, Refused: true, ReadFailed: true}
         }
 
         read := this._ReadIni()
@@ -92,6 +91,44 @@ class ConfigStore {
 
     Reload() {
         return this.Load()
+    }
+
+    ; Independent editable copy for a settings-window save draft. Path/flags
+    ; stay the same, but edits and warnings in the copy never touch this store.
+    Clone() {
+        copy := ConfigStore({Path: this._path, Explicit: this._explicit}, this._reporter)
+        raw := Map()
+        for section, fields in this._raw {
+            copiedFields := Map()
+            for key, value in fields
+                copiedFields[key] := value
+            raw[section] := copiedFields
+        }
+        copy._raw := raw
+        copy._sectionOrder := this._sectionOrder.Clone()
+        copy._refuseWrite := this._refuseWrite
+        copy._readFailed := this._readFailed
+        copy._ApplyRaw()
+        copy._warnings := []
+        return copy
+    }
+
+    ; Adopt a draft that has already been validated and saved to this path.
+    ; The caller still owns the on-disk commit; this only keeps the live
+    ; in-memory view in step without re-reading the file.
+    AdoptFrom(other) {
+        this._raw := other._raw
+        this._sectionOrder := other._sectionOrder.Clone()
+        this._refuseWrite := other._refuseWrite
+        this._readFailed := other._readFailed
+        this._warnings := other._warnings.Clone()
+        this._typed := Map()
+        for section, fields in other._typed {
+            copiedFields := Map()
+            for key, value in fields
+                copiedFields[key] := value
+            this._typed[section] := copiedFields
+        }
     }
 
     ; === Typed access (schema keys only) ===
@@ -372,7 +409,7 @@ class ConfigStore {
         lines.Push("; Capslock2 settings (schema v2)")
         lines.Push("")
         this._WriteSection(lines, "Meta", Map("Version", ConfigSchema.Version))
-        for section in ["Basic", "Notify", "Trans", "AI", "WebSearch", "FileSearch", "ClipboardHistory", "Palette"]
+        for section in ["Basic", "Notify", "Trans", "OCR", "AI", "WebSearch", "FileSearch", "ClipboardHistory", "Palette"]
             this._WriteSchemaSection(lines, section)
         this._WriteAiActions(lines)
 
@@ -380,7 +417,7 @@ class ConfigStore {
             fields := this._raw[section]
             lower := StrLower(section)
             if (lower = "meta" or lower = "basic" or lower = "notify" or lower = "trans"
-                or lower = "ai" or lower = "websearch" or lower = "filesearch"
+                or lower = "ocr" or lower = "ai" or lower = "websearch" or lower = "filesearch"
                 or lower = "clipboardhistory" or lower = "palette")
                 continue
             if RegExMatch(section, "i)^Keymap(_|$)") or RegExMatch(section, "i)^Managed\.") or RegExMatch(section, "i)^AI\.Action\.") or (lower = "switch")
@@ -615,6 +652,7 @@ class ConfigStore {
         data["Basic"] := ConfigSchema.Defaults("Basic")
         data["Notify"] := ConfigSchema.Defaults("Notify")
         data["Trans"] := ConfigSchema.Defaults("Trans")
+        data["OCR"] := ConfigSchema.Defaults("OCR")
         data["AI"] := ConfigSchema.Defaults("AI")
         data["WebSearch"] := ConfigSchema.Defaults("WebSearch")
         data["FileSearch"] := ConfigSchema.Defaults("FileSearch")
@@ -633,6 +671,7 @@ class ConfigStore {
             "k", "Send({Blind}{Up})", "l", "Send({Blind}{Right})",
             "left", "Send({Blind}#^{Left})", "right", "Send({Blind}#^{Right})",
             "space", "Palette", "alt_space", "WindowToggleOnTop",
+            "slash", "KeyHelp",
             "t", "TranslateSelected", "s", "AiMenu", "tab", "SameWindowSwitch",
             "u", "Send({Blind}{PgUp})", "p", "Send({Blind}{PgDn})",
             "c", "Send({Blind}^{Insert})", "v", "Send({Blind}+{Insert})",
@@ -644,7 +683,7 @@ class ConfigStore {
         data["Meta"] := Map("Version", ConfigSchema.Version)
         order := []
         data["Palette"] := ConfigSchema.Defaults("Palette")
-        for name in ["Basic", "Notify", "Trans", "AI", "WebSearch", "FileSearch", "ClipboardHistory", "Palette"]
+        for name in ["Basic", "Notify", "Trans", "OCR", "AI", "WebSearch", "FileSearch", "ClipboardHistory", "Palette"]
             order.Push(name)
         for id in ConfigStore.SeededAiActions
             order.Push("AI.Action." . id)

@@ -41,6 +41,9 @@ UiContrastCheckTheme(themeName) {
     UiContrastCheck(themeName, "GhostText/GhostBg", UiTheme.GhostText, UiTheme.GhostBg)
     UiContrastCheck(themeName, "BadgeText/BadgeBg", UiTheme.BadgeText, UiTheme.BadgeBg)
     UiContrastCheck(themeName, "OnAccent/Accent", UiTheme.OnAccent, UiTheme.Accent)
+    UiContrastCheck(themeName, "TextPrimary/Hover", UiTheme.TextPrimary, UiTheme.Hover)
+    UiContrastCheck(themeName, "OnBrand/Brand", UiTheme.OnBrand, UiTheme.Brand)
+    UiContrastCheck(themeName, "BrandText/Bg", UiTheme.BrandText, UiTheme.Bg)
 }
 TestMain() {
     Assert.Begin()

@@ -84,7 +84,7 @@ class BuiltinAdapters {
             this._app.reporter.Warn(Format(Strings.T("片段已禁用：{}"), id), "launcher")
             return
         }
-        LauncherActions.PasteSnippet(entry, this._app.reporter)
+        LauncherActions.PasteSnippet(entry, this._app.reporter, this._app.paste)
     }
 
     LauncherCommand(args) {
@@ -1316,6 +1316,10 @@ class BuiltinAdapters {
         this._app.ShowDiagnostics()
     }
 
+    KeyHelp(args) {
+        this._app.ShowKeyHelp()
+    }
+
     Screenshot(args) {
         this._app.ShowScreenshot()
     }
@@ -1354,6 +1358,7 @@ RegisterBuiltinAdapters(registry, app) {
     registry.Register("ManagedStatus", adapters.ManagedStatus.Bind(adapters), 1, 1, Strings.T("显示后台托管条目状态"), "Managed")
 
     registry.Register("ShowDiagnostics", adapters.ShowDiagnostics.Bind(adapters), 0, 0, Strings.T("打开诊断面板"), "Diagnostics")
+    registry.Register("KeyHelp", adapters.KeyHelp.Bind(adapters), 0, 0, Strings.T("打开键位速查"), "System")
     registry.Register("Screenshot", adapters.Screenshot.Bind(adapters), 0, 0, Strings.T("框选屏幕并复制图片"), "Screenshot")
 
     registry.Register("Send", adapters.SendKey.Bind(adapters), 1, 1, Strings.T("发送按键"), "Built-in")

@@ -5,6 +5,13 @@
 #Include ..\lib\assert.ahk
 #Include ..\lib\app-test-doubles.ahk
 
+class AppContextWindow {
+    Hwnd := 0
+    ActiveHwnd() => this.Hwnd
+    ExeOf(hwnd) => hwnd = this.Hwnd ? "notepad.exe" : ""
+    IsOwnExe(exe) => exe = "AutoHotkey64.exe"
+}
+
 TestMain()
 TestMain() {
     Assert.Begin()
@@ -26,9 +33,30 @@ TestMain() {
     guideText := instance._FirstRunGuideText()
     Assert.Contains(guideText, "Caps + Space", "first-run guide introduces the launcher")
     Assert.Contains(guideText, "AI", "first-run guide explains optional AI")
+    Assert.Contains(guideText, Strings.T("Caps 层怎么用：按住 Caps 进入基础层 (BASE)；按住 Caps 时再按 Alt 或 Win，分别进入 Alt 层或 Win 层。双击 Caps 锁定，Esc 或再按 Caps 解锁。当前层没有绑定的键不会传给应用。"),
+        "first-run guide explains the layer model and latching")
     upgradeText := instance._UpgradeHighlightsText()
     Assert.Contains(upgradeText, "Ctrl+Shift+Enter", "upgrade highlights announce paste-back")
     Assert.Contains(upgradeText, "Caps+Alt+Space", "upgrade highlights announce the recommended keymap")
+    Assert.Contains(upgradeText, Strings.T("按住 Caps 约 0.3 秒会显示状态条；键位速查可从托盘打开，新配置默认用 Caps+/（旧配置可在推荐键位中加入）。截图工具条的 OCR (O) / AI (A) 和 OCR 结果卡快捷键会直接显示在界面上。"),
+        "upgrade highlights do not promise Caps+/ unconditionally to old configs")
+    ; Settings keeps the last external window as the shortcut-reference context
+    ; while the settings window itself is the foreground window.
+    contextGui := Gui("-ToolWindow")
+    contextGui.Show("Hide")
+    oldDetectHidden := A_DetectHiddenWindows
+    DetectHiddenWindows(true)
+    oldWindowSvc := instance.window
+    fakeWindow := AppContextWindow()
+    fakeWindow.Hwnd := contextGui.Hwnd
+    instance.window := fakeWindow
+    instance._CaptureExternalContext()
+    fakeWindow.Hwnd := 0
+    Assert.Equal(instance._KeyHelpContextHwnd(), contextGui.Hwnd,
+        "stored external context survives while an own window is active")
+    instance.window := oldWindowSvc
+    contextGui.Destroy()
+    DetectHiddenWindows(oldDetectHidden)
 
     Assert.Equal(instance.config.Get("Basic", "StartUp"), 0, "test config loaded")
     Assert.Equal(instance.config.Get("Basic", "SettingMonitor"), 1, "settings monitor on")

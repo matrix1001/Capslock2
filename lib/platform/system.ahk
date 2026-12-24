@@ -10,6 +10,48 @@ class ClipboardService {
         return A_TickCount < ClipboardService._historySuppressedUntil
     }
 
+    ; Windows clipboard history/cloud-sync opt-outs. Password managers and
+    ; other sensitive apps can mark a copy so monitors must not record it:
+    ; ExcludeClipboardContentFromMonitorProcessing (presence) or
+    ; CanIncludeInClipboardHistory = 0. Unreadable opt-out data is treated as
+    ; excluded (losing a history row is safer than persisting a secret).
+    static IsHistoryExcluded() {
+        excludeFormat := DllCall("user32\RegisterClipboardFormatW", "WStr",
+            "ExcludeClipboardContentFromMonitorProcessing", "UInt")
+        if (excludeFormat and DllCall("user32\IsClipboardFormatAvailable", "UInt", excludeFormat))
+            return true
+        includeFormat := DllCall("user32\RegisterClipboardFormatW", "WStr",
+            "CanIncludeInClipboardHistory", "UInt")
+        if (not includeFormat or not DllCall("user32\IsClipboardFormatAvailable", "UInt", includeFormat))
+            return false
+        opened := false
+        loop 5 {
+            if DllCall("user32\OpenClipboard", "Ptr", 0) {
+                opened := true
+                break
+            }
+            Sleep(10)
+        }
+        if not opened
+            return true
+        granted := false
+        value := 1
+        try {
+            handle := DllCall("user32\GetClipboardData", "UInt", includeFormat, "Ptr")
+            if handle {
+                ptr := DllCall("kernel32\GlobalLock", "Ptr", handle, "Ptr")
+                if ptr {
+                    value := NumGet(ptr, 0, "UInt")
+                    DllCall("kernel32\GlobalUnlock", "Ptr", handle)
+                    granted := true
+                }
+            }
+        } finally {
+            DllCall("user32\CloseClipboard")
+        }
+        return not granted or value = 0
+    }
+
     GetText() {
         try return A_Clipboard
         catch

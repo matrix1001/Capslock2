@@ -20,6 +20,7 @@ class ConfigSchema {
                 "ShortPress", {Type: "adapter", Default: "ToggleCapsLock", Label: "Caps short press"},
                 "DoubleTapLatch", {Type: "bool", Default: 1, Label: "Double-tap to lock the layer"},
                 "DoubleTapMs", {Type: "int", Default: 300, Min: 100, Max: 1000, Label: "Double-tap window (ms)"},
+                "ShowCapsHud", {Type: "bool", Default: 1, Label: "Show Caps layer HUD"},
                 "PanicHotkey", {Type: "string", Default: "^!+Esc", Label: "Emergency exit hotkey"},
                 "Python", {Type: "path", Default: "", Label: "Python interpreter"},
                 "PythonTimeout", {Type: "int", Default: 10, Min: 1, Max: 300, Label: "Python timeout (s)"},
@@ -35,6 +36,10 @@ class ConfigSchema {
                 "TargetLanguage", {Type: "string", Default: "zh-CN", Label: "Target language"},
                 "MyMemoryKey", {Type: "string", Default: "", Label: "MyMemory key/email"},
                 "CacheSize", {Type: "int", Default: 50, Min: 0, Max: 500, Label: "Translation cache entries (0 = off)"}
+            ),
+            "OCR", Map(
+                "Engine", {Type: "enum", Default: "local", Values: ["local", "cloud"], Label: "Screenshot OCR engine"},
+                "Language", {Type: "enum", Default: "auto", Values: ["auto", "zh-Hans-CN", "en-US"], Label: "On-device OCR language"}
             ),
             "AI", Map(
                 "Enabled", {Type: "bool", Default: 0, Label: "Enable AI actions"},

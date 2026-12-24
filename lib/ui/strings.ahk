@@ -57,6 +57,16 @@ class Strings {
         return value
     }
 
+    static LayerWithCode(value) {
+        switch value {
+            case "-": return Strings.T("无")
+            case "base": return Strings.T("基础层 (BASE)")
+            case "alt": return Strings.T("Alt 层 (ALT)")
+            case "win": return Strings.T("Win 层 (WIN)")
+        }
+        return value
+    }
+
     static Hook(value) {
         switch value {
             case "running": return Strings.T("运行中")

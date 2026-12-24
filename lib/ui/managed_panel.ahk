@@ -26,7 +26,7 @@ class ManagedPanelUi {
         g := Gui(, Strings.T("Capslock2 后台托管"))
         g.BackColor := "c" . UiTheme.Bg
         g.SetFont("s10 c" . UiTheme.TextPrimary, "Segoe UI")
-    list := g.Add("ListView", "x10 y10 w580 h240 Grid -Multi LV0x10000", [Strings.T("名称"), Strings.T("状态"), Strings.T("详情")])
+    list := g.Add("ListView", "x10 y10 w580 h240 -Multi LV0x10000", [Strings.T("名称"), Strings.T("状态"), Strings.T("详情")])
         list.ModifyCol(1, 120)
         list.ModifyCol(2, 110)
         list.ModifyCol(3, 340)

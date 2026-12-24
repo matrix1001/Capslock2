@@ -4,7 +4,7 @@
 # The version in lib/core/version.ahk is the single source of truth: this
 # script refuses to build when -Version and AppVersion.Value disagree.
 param(
-[string]$Version = '3.4.0',
+[string]$Version = '3.5.0',
     [switch]$SkipTests,
     [switch]$SkipExe,
     [string]$OutDir = '',
@@ -63,9 +63,9 @@ if (Test-Path (Join-Path $root '.git')) {
 }
 
 if (-not $SkipTests) {
-    Write-Host 'Running the full test suite before packaging...'
+    Write-Host 'Running the complete test suite (including desktop-only checks) before packaging...'
     $runner = Join-Path $root 'tests\run-tests.ps1'
-    & $runner
+    & $runner -IncludeDesktop
     if ($LASTEXITCODE -ne 0) {
         throw "Tests failed (exit $LASTEXITCODE); release build aborted"
     }
@@ -143,6 +143,10 @@ $required = @(
     'assets/gifs/caps-space-ai-en.gif',
     'assets/gifs/caps-s-ai-zh.gif',
     'assets/gifs/caps-s-ai-en.gif',
+    'assets/caps-hud-zh.png',
+    'assets/caps-hud-en.png',
+    'assets/key-help-zh.png',
+    'assets/key-help-en.png',
     'docs/guide.md',
     'docs/guide-en.md',
     'FAQ.md',

@@ -73,8 +73,12 @@ class FakeWindow {
     Exe := "notepad.exe"
     Full := false
     Desktop := false
+    OwnExe := "autohotkey64.exe"
     ActiveExe() {
         return this.Exe
+    }
+    IsOwnExe(exe) {
+        return StrLower(exe) = StrLower(this.OwnExe)
     }
     IsFullScreenActive() {
         return this.Full
@@ -128,6 +132,7 @@ class SpyKeymap {
     Action := ""
     Short := ""
     LastKey := ""
+    LastExe := ""
     LastAlt := false
     LastWin := false
     Suppress := []
@@ -137,6 +142,7 @@ class SpyKeymap {
         this.Short := short
     }
     Resolve(exe, key, alt, win) {
+        this.LastExe := exe
         this.LastKey := key
         this.LastAlt := alt
         this.LastWin := win
@@ -152,7 +158,14 @@ class SpyKeymap {
     }
 }
 
-MakeController(settingsValues := "") {
+class CapsStateCounter {
+    Count := 0
+    Inc(*) {
+        this.Count += 1
+    }
+}
+
+MakeController(settingsValues := "", onStateChange := "") {
     hook := FakeHook()
     time := FakeClock()
     tasks := FakeTasks()
@@ -166,7 +179,7 @@ MakeController(settingsValues := "") {
     action := SpyAction()
     short := SpyAction()
     keySvc := SpyKeymap(action, short)
-    caps := CapsController(hook, keySvc, window, tasks, sink, settings, time)
+    caps := CapsController(hook, keySvc, window, tasks, sink, settings, time, onStateChange)
     return {Caps: caps, Hook: hook, Clock: time, Tasks: tasks, Window: window, Reporter: sink, Settings: settings, Action: action, Short: short, Keymap: keySvc}
 }
 
@@ -222,6 +235,19 @@ TestMain() {
     Assert.True(env.Keymap.LastAlt, "alt prefix active")
     Assert.Equal(env.Caps.CurrentLayer(), "alt", "alt layer name")
 
+    ; Win modifier prefix (the blocked Win hotkeys forward these edges).
+    env := MakeController()
+    env.Caps.OnCapsDown()
+    env.Caps.OnKeyDown({Name: "lwin", Kind: "modifier"})
+    env.Caps.OnKeyDown({Name: "h", Kind: "key"})
+    env.Tasks.Run()
+    Assert.True(env.Keymap.LastWin, "win prefix active")
+    Assert.Equal(env.Caps.CurrentLayer(), "win", "win layer name")
+    env.Caps.OnKeyUp({Name: "lwin", Kind: "modifier"})
+    Assert.Equal(env.Caps.CurrentLayer(), "base", "win release returns to base")
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+
     ; Double tap enters the latch, Esc leaves it. The first tap already ran
     ; the short action; a custom action must not be replayed.
     env := MakeController(Map("DoubleTapLatch", 1, "DoubleTapMs", 300))
@@ -238,6 +264,27 @@ TestMain() {
     Assert.Equal(env.Short.Calls, 1, "double tap does not replay custom short press")
     env.Caps.OnKeyDown({Name: "esc", Kind: "key"})
     Assert.False(env.Caps.IsLatched(), "esc unlatches")
+
+    ; A latched layer must also unlock when Caps is held for a long time and
+    ; released without pressing another key. Requiring a short press made that
+    ; look stuck as if Caps were still held.
+    env := MakeController(Map("DoubleTapLatch", 1, "DoubleTapMs", 300))
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(100)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    env.Clock.Advance(50)
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(100)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    Assert.True(env.Caps.IsLatched(), "long hold unlock test starts latched")
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(400)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    Assert.False(env.Caps.IsLatched(), "long Caps press with no other key unlocks a latched layer")
+    Assert.False(env.Caps.IsCapturing, "long-press unlock releases capture")
 
     ; While latched, Esc is an unlock key, not ToggleSuspend.
     env := MakeController(Map("DoubleTapLatch", 1, "DoubleTapMs", 300))
@@ -298,6 +345,54 @@ TestMain() {
     env.Window.Full := true
     env.Caps.OnCapsDown()
     Assert.Equal(env.Hook.Started, 0, "fullscreen does not start hook")
+    Assert.True(env.Caps.ShouldUseNativeCaps(), "fullscreen leaves CapsLock native")
+    Assert.False(env.Caps.IsCapturing, "fullscreen is not capturing")
+
+    ; Entering fullscreen after the layer was latched releases capture and
+    ; restores native CapsLock instead of half-capturing behind a game.
+    env := MakeController(Map("DisableOnFullScreen", 1, "DoubleTapLatch", 1, "DoubleTapMs", 300))
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(100)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    env.Clock.Advance(50)
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(100)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    Assert.True(env.Caps.IsLatched(), "fullscreen transition test starts latched")
+    env.Window.Full := true
+    Assert.False(env.Caps.IsCapturing, "latched layer stops capturing in fullscreen")
+    env.Caps.SafetyCheck()
+    Assert.False(env.Caps.IsLatched(), "fullscreen releases an existing latch")
+    Assert.True(env.Caps.ShouldUseNativeCaps(), "released layer uses native CapsLock")
+
+    ; Entering fullscreen while Caps is merely held must not later replay a
+    ; short-press action on release.
+    env := MakeController(Map("DisableOnFullScreen", 1))
+    env.Caps.OnCapsDown()
+    env.Window.Full := true
+    env.Caps.OnKeyDown({Name: "h", Kind: "key"})
+    env.Tasks.Run()
+    Assert.Equal(env.Action.Calls, 0, "fullscreen transition consumes no bound action")
+    env.Clock.Advance(100)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    Assert.Equal(env.Short.Calls, 0, "fullscreen release does not replay short press")
+    Assert.False(env.Caps.IsSuspended(), "fullscreen release does not suspend the tool")
+
+    ; The layer context follows the foreground app while held or latched; our
+    ; own overlays keep the last real application layer.
+    env := MakeController()
+    env.Caps.OnCapsDown()
+    env.Window.Exe := "code.exe"
+    env.Caps.OnKeyDown({Name: "h", Kind: "key"})
+    env.Tasks.Run()
+    Assert.Equal(env.Keymap.LastExe, "code.exe", "held layer follows the new foreground app")
+    env.Window.Exe := "autohotkey64.exe"
+    env.Caps.OnKeyDown({Name: "h", Kind: "key"})
+    env.Tasks.Run()
+    Assert.Equal(env.Keymap.LastExe, "code.exe", "own overlay does not switch the app layer")
 
     ; Win pre-held disables the Win-key blocker.
     env := MakeController()
@@ -359,6 +454,29 @@ TestMain() {
     Assert.Equal(env.Action.Calls, 0, "caps hook event dispatches no action")
     Assert.Equal(env.Short.Calls, 1, "caps hook event does not consume the short press")
 
+    ; InputHook's Caps key-up is a fallback for a missed CapsLock Up hotkey.
+    ; It must release a long-held layer instead of leaving it stuck.
+    env := MakeController()
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(400)
+    env.Caps.OnKeyUp({Name: "capslock", Kind: "caps"})
+    env.Tasks.Run()
+    Assert.False(env.Caps.IsCapturing, "Caps key-up from InputHook releases the layer")
+    Assert.Equal(env.Short.Calls, 0, "long hold releases without a short action")
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    Assert.Equal(env.Short.Calls, 0, "late CapsLock hotkey up is a no-op after the fallback")
+
+    ; On a normal short tap the fallback must still run the action exactly once
+    ; when the hotkey Up arrives afterwards.
+    env := MakeController()
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(100)
+    env.Caps.OnKeyUp({Name: "capslock", Kind: "caps"})
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    Assert.Equal(env.Short.Calls, 1, "key-up fallback handles a short tap once")
+
     ; Normalize must classify physical Caps/Control keys even though GetKeyName
     ; reports "LControl"/"RControl" on some layouts.
     info := HookHost.Normalize(GetKeyVK("CapsLock"), GetKeySC("CapsLock"))
@@ -408,6 +526,50 @@ TestMain() {
     env.Caps.SafetyCheck()
     Assert.Equal(env.Hook.Started, 2, "dead hook restarted")
     Assert.Equal(env.Caps.HookRestarts(), 1, "restart counted")
+
+    ; When the HUD is enabled, the latent badge already shows unlock. Avoid a
+    ; second "unlocked" toast; the lock toast stays because it teaches Esc.
+    env := MakeController(Map("DoubleTapLatch", 1, "DoubleTapMs", 300, "ShowCapsHud", 1))
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(100)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    env.Clock.Advance(50)
+    env.Caps.OnCapsDown()
+    env.Clock.Advance(100)
+    env.Caps.OnCapsUp()
+    env.Tasks.Run()
+    Assert.True(env.Caps.IsLatched(), "HUD feedback test starts latched")
+    env.Caps.OnKeyDown({Name: "esc", Kind: "key"})
+    Assert.False(env.Caps.IsLatched(), "Esc unlocks the HUD feedback test")
+    sawUnlock := false
+    for msgLine in env.Reporter.Infos {
+        if InStr(msgLine, Strings.T("修饰层已解锁")) > 0
+            sawUnlock := true
+    }
+    Assert.False(sawUnlock, "HUD-enabled latch suppresses the redundant unlock toast")
+
+    ; Caps state transitions notify the UI callback; a modifier change only
+    ; notifies once instead of on every ordinary dispatched key.
+    counter := CapsStateCounter()
+    env := MakeController("", counter.Inc.Bind(counter))
+    env.Caps.OnCapsDown()
+    Assert.True(counter.Count > 0, "Caps down notifies the UI")
+    before := counter.Count
+    env.Caps.OnKeyDown({Name: "lalt", Kind: "modifier"})
+    Assert.True(counter.Count > before, "Alt layer change notifies the UI")
+    before := counter.Count
+    env.Caps.OnKeyUp({Name: "lalt", Kind: "modifier"})
+    Assert.True(counter.Count > before, "Alt release notifies the UI")
+    env.Caps.OnCapsUp()
+    before := counter.Count
+    env.Caps.OnCapsDown()
+    Assert.True(counter.Count > before, "releasing Caps notifies the UI")
+    env.Caps.OnCapsUp()
+    env.Caps.Suspend()
+    before := counter.Count
+    env.Caps.Resume()
+    Assert.True(counter.Count > before, "resume notifies the UI")
 
     Assert.Done()
 }

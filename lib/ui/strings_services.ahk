@@ -60,6 +60,7 @@ ServicesEnglish() {
         "无法创建配置：", "Could not create the config: ",
         "无法初始化配置：", "Could not initialize the config: ",
         "配置没有可读段；保存已禁用", "Config has no readable sections; saving is disabled",
+        "配置文件为空或正在被外部写入；保存已禁用。若并非有意清空，请用 .bak 备份恢复，或删除此文件后重启以生成默认配置。", "The config file is empty or is being written externally; saving is disabled. If this was not intentional, restore the .bak backup or delete the file and restart to generate defaults.",
         "配置版本高于当前程序；保存已禁用", "Config version is newer than this program; saving is disabled",
         "未知配置键：[{}] {}", "Unknown config key: [{}] {}",
         "配置只读（版本更新或读取失败），未保存", "Config is read-only (version update or read failure); nothing was saved",
@@ -76,8 +77,9 @@ ServicesEnglish() {
         ; caps.ahk
         "输入钩子已重启（{}）", "Input hook restarted ({})",
         "重启输入钩子失败：", "Failed to restart the input hook: ",
-        "修饰层已锁定 — 按 Esc 或再次轻按 Caps 解锁", "Layer locked — press Esc or tap Caps again to unlock",
+        "修饰层已锁定 — 按 Esc 或再次按 Caps 解锁", "Layer locked — press Esc or press Caps again to unlock",
         "修饰层已解锁", "Layer unlocked",
+        "全屏中已退出修饰层", "Left the modifier layer in fullscreen",
         "按键 ", "Key ",
         " 没有绑定", " is not bound",
         " 执行失败：", " failed: ",

@@ -12,6 +12,8 @@ class CapsController {
     _reporter := ""
     _settings := ""
     _clock := ""
+    _onStateChange := ""
+    _onUnbound := ""
 
     _state := "Idle"
     _latched := false
@@ -28,7 +30,8 @@ class CapsController {
     _capsToggles := 0
     _unboundNotified := Map()
 
-    __New(hook, keymap, window, tasks, reporter, settings, clock := "") {
+    __New(hook, keymap, window, tasks, reporter, settings, clock := "", onStateChange := "",
+        onUnbound := "") {
         this._hook := hook
         this._keymap := keymap
         this._window := window
@@ -36,6 +39,8 @@ class CapsController {
         this._reporter := reporter
         this._settings := settings
         this._clock := IsObject(clock) ? clock : SystemClock()
+        this._onStateChange := onStateChange
+        this._onUnbound := onUnbound
     }
 
     StartSafety() {
@@ -61,10 +66,10 @@ class CapsController {
             this._state := "SuspendedHeld"
             return
         }
-        if (this._settings.Get("Basic", "DisableOnFullScreen") = 1
-            and this._window.IsFullScreenActive()
-            and not this._window.IsDesktopActive())
+        if this._IsFullScreenBlocked() {
+            this._ReleaseForFullScreen()
             return
+        }
         if (this._state = "Held")
             return
 
@@ -77,6 +82,7 @@ class CapsController {
         this._layerExe := this._window.ActiveExe()
         if not this._latched
             this._hook.Start(this._keymap.SuppressedKeys(this._layerExe))
+        this._NotifyState()
     }
 
     OnCapsUp() {
@@ -88,15 +94,24 @@ class CapsController {
                 ; CapsLock in that case.
                 this.ToggleCapsLock()
             }
+            this._NotifyState()
+            return
+        }
+        if (this._state = "Held" and this._IsFullScreenBlocked()) {
+            this._ReleaseForFullScreen()
             return
         }
         if (this._state != "Held")
             return
         this._state := "Idle"
         shortPress := this._IsShortPress() and not this._keysConsumed
+        this._NotifyState()
 
         if this._latched {
-            if shortPress
+            ; In a latched layer, an untouched Caps press is an unlock gesture
+            ; whether it is a quick tap or a long hold. Requiring a short press
+            ; made a long hold look stuck: the layer stayed active after release.
+            if shortPress or not this._keysConsumed
                 this._Unlatch()
             return
         }
@@ -123,6 +138,10 @@ class CapsController {
 
     ; === Hook events ===
     OnKeyDown(info) {
+        if this._IsFullScreenBlocked() {
+            this._ReleaseForFullScreen()
+            return
+        }
         if (info.Kind = "modifier") {
             this._TrackModifier(info.Name, true)
             return
@@ -148,6 +167,15 @@ class CapsController {
     }
 
     OnKeyUp(info) {
+        ; The CapsLock hotkey is the primary path. InputHook can also see the
+        ; key-up (CapsLock is deliberately left unsuppressed), so use it as a
+        ; fallback when the hotkey path misses the release and would otherwise
+        ; leave the layer stuck as if Caps were still held.
+        if (info.Kind = "caps") {
+            if (this._state = "Held" and not this._suspended)
+                this.OnCapsUp()
+            return
+        }
         if (info.Kind = "modifier")
             this._TrackModifier(info.Name, false)
     }
@@ -161,6 +189,8 @@ class CapsController {
     ; === State queries ===
     IsCapturing {
         get {
+            if this._IsFullScreenBlocked()
+                return false
             if this._latched
                 return true
             if (this._state != "Held")
@@ -178,6 +208,14 @@ class CapsController {
     IsSuspended() => this._suspended
     IsLatched() => this._latched
     HookRestarts() => this._hookRestarts
+
+    ; The hotkey layer must suppress the native CapsLock toggle only while the
+    ; modifier layer can actually capture. Suspension and fullscreen policy keep
+    ; CapsLock native; otherwise a fullscreen user would get neither the layer
+    ; nor the normal CapsLock behavior.
+    ShouldUseNativeCaps() {
+        return this._suspended or this._IsFullScreenBlocked()
+    }
 
     HookStatus() {
         if this._suspended
@@ -204,12 +242,14 @@ class CapsController {
         this._state := "Idle"
         this.StopSafety()
         this._hook.Stop()
+        this._NotifyState()
     }
 
     Resume() {
         this._suspended := false
         this._state := "Idle"
         this.StartSafety()
+        this._NotifyState()
     }
 
     ToggleCapsLock() {
@@ -220,6 +260,10 @@ class CapsController {
     CapsToggles() => this._capsToggles
 
     SafetyCheck() {
+        if this._IsFullScreenBlocked() {
+            this._ReleaseForFullScreen()
+            return
+        }
         if (this._state = "Held" and not this._hook.IsCapsPhysicallyDown()) {
             this._Recover()
             return
@@ -241,6 +285,28 @@ class CapsController {
         this._state := "Idle"
         this._keysConsumed := false
         this._hook.StopAsync(this._tasks)
+        this._NotifyState()
+    }
+
+    _IsFullScreenBlocked() {
+        return this._settings.Get("Basic", "DisableOnFullScreen") = 1
+            and this._window.IsFullScreenActive()
+            and not this._window.IsDesktopActive()
+    }
+
+    ; Fullscreen can appear after Caps was pressed or while the layer is latched.
+    ; Release the capture instead of leaving the layer half-active without the
+    ; native CapsLock fallback. The next Caps press behaves natively.
+    _ReleaseForFullScreen() {
+        if not (this._latched or this._state = "Held")
+            return
+        this._latched := false
+        this._state := "Idle"
+        this._keysConsumed := true
+        this._lastTapTick := 0
+        this._hook.StopAsync(this._tasks)
+        this._reporter.Info(Strings.T("全屏中已退出修饰层"))
+        this._NotifyState()
     }
 
     ; === Latch ===
@@ -273,7 +339,8 @@ class CapsController {
         this._latched := true
         this._keysConsumed := true
         this._lastTapTick := 0
-        this._reporter.Info(Strings.T("修饰层已锁定 — 按 Esc 或再次轻按 Caps 解锁"))
+        this._reporter.Info(Strings.T("修饰层已锁定 — 按 Esc 或再次按 Caps 解锁"))
+        this._NotifyState()
     }
 
     _Unlatch() {
@@ -281,7 +348,9 @@ class CapsController {
         this._state := "Idle"
         this._lastTapTick := 0
         this._hook.StopAsync(this._tasks)
-        this._reporter.Info(Strings.T("修饰层已解锁"))
+        if not this._settings.Get("Basic", "ShowCapsHud")
+            this._reporter.Info(Strings.T("修饰层已解锁"))
+        this._NotifyState()
     }
 
     ; A focused dialog (the custom-prompt window) needs ordinary typing. A
@@ -297,20 +366,28 @@ class CapsController {
             this._keysConsumed := true
         }
         this._hook.Stop()
+        this._NotifyState()
     }
 
     ; === Dispatch ===
     _TrackModifier(name, down) {
-        if (name = "lalt" or name = "ralt")
+        changed := false
+        if (name = "lalt" or name = "ralt") {
+            changed := this._altHeld != down
             this._altHeld := down
-        else if (name = "lwin" or name = "rwin")
+        } else if (name = "lwin" or name = "rwin") {
+            changed := this._winHeld != down
             this._winHeld := down
+        }
+        if (changed and (this._latched or this._state = "Held"))
+            this._NotifyState()
     }
 
     _DispatchKey(keyName) {
         ; Any non-modifier key is a real key press: it should suppress the
         ; short-press action even when it has no binding or is passed through.
         this._keysConsumed := true
+        this._RefreshLayerExe()
         action := this._keymap.Resolve(this._layerExe, keyName, this._altHeld, this._winHeld)
         if not IsObject(action) {
             ; Once Caps is down, a key with no current-layer action is never
@@ -322,11 +399,37 @@ class CapsController {
     }
 
     _NotifyUnbound(keyName) {
+        if IsObject(this._onUnbound) {
+            try this._onUnbound.Call(keyName)
+            catch {
+            }
+        }
         if this._unboundNotified.Has(keyName)
             return
         this._unboundNotified[keyName] := true
         display := StrUpper(SubStr(keyName, 1, 1)) . SubStr(keyName, 2)
         this._reporter.Info(Strings.T("按键 ") . display . Strings.T(" 没有绑定"))
+    }
+
+    _NotifyState() {
+        if not IsObject(this._onStateChange)
+            return
+        try this._onStateChange.Call()
+        catch {
+        }
+    }
+
+    _RefreshLayerExe() {
+        exe := ""
+        try exe := this._window.ActiveExe()
+        catch
+            return
+        if (exe = "" or this._window.IsOwnExe(exe))
+            return
+        previous := this._layerExe
+        this._layerExe := exe
+        if (exe != previous and (this._latched or this._state = "Held"))
+            this._NotifyState()
     }
 
     _RunShortPress() {

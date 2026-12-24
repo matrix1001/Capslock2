@@ -7,6 +7,7 @@
 #Include ..\..\lib\ui\ui_placement.ahk
 #Include ..\..\lib\ui\ui_text.ahk
 #Include ..\..\lib\ui\ui_motion.ahk
+#Include ..\..\lib\ui\ui_skin.ahk
 #Include ..\..\lib\ui\ui_dark.ahk
 #Include ..\..\lib\ui\notify.ahk
 #Include ..\..\lib\ui\diagnostics.ahk

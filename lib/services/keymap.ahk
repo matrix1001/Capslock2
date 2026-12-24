@@ -26,6 +26,7 @@ class KeymapService {
     _reporter := ""
     _base := Map()
     _layers := Map()
+    _blocked := Map()
     _warnings := []
     _advisories := []
     _advisorySeen := Map()
@@ -41,6 +42,7 @@ class KeymapService {
     Reload() {
         this._base := Map()
         this._layers := Map()
+        this._blocked := Map()
         this._warnings := []
         this._advisories := []
         this._advisorySeen := Map()
@@ -57,31 +59,47 @@ class KeymapService {
                 continue
             layer := SubStr(lower, 8)
             merged := this._Clone(this._base)
-            overrides := this._BuildMap(section, rows)
+            blocked := Map()
+            overrides := this._BuildMap(section, rows, blocked)
+            ; A key written in an app layer but invalid must not silently inherit
+            ; the base-layer action. Delete it from the merged view so pressing
+            ; it is a reported unbound key, not a different (possibly dangerous)
+            ; action the user never intended in this app.
+            for key in blocked {
+                merged.Delete(key)
+                if overrides.Has(key)
+                    overrides.Delete(key)
+            }
             for key, entry in overrides
                 merged[key] := entry
             this._layers[layer] := merged
+            if (blocked.Count > 0)
+                this._blocked[layer] := blocked
         }
 
         this._shortPress := this._BuildShortPress()
     }
 
-    _BuildMap(section, rows) {
+    _BuildMap(section, rows, blocked := "") {
         out := Map()
         for key, raw in rows {
             if (Trim(raw) = "")
                 continue
+            normalizedKey := KeymapService.NormalizeBindingKey(key)
             parsed := Keymap.Parse(raw)
             if not parsed.Ok {
                 this._Warn(section, key, raw, parsed.Failure)
+                if IsObject(blocked)
+                    blocked[normalizedKey] := true
                 continue
             }
             valid := this._registry.Validate(parsed.Expr)
             if not valid.Ok {
                 this._Warn(section, key, raw, valid.Failure)
+                if IsObject(blocked)
+                    blocked[normalizedKey] := true
                 continue
             }
-            normalizedKey := KeymapService.NormalizeBindingKey(key)
             out[normalizedKey] := Binding(raw, section, key, valid.Descriptor, parsed.Expr.Args)
             base := LayerResolver.BaseKey(normalizedKey)
             if (base != "" and not Keymap.IsWheelKey(base) and Keymap.SendKeyName(base) = "" and not this._advisorySeen.Has(base)) {

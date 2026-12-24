@@ -258,6 +258,21 @@ class WindowService {
             return ""
     }
 
+    ; True when the foreground exe is this Capslock2 process (its own palette,
+    ; result popup, settings window, ...). Caps-layer lookups keep the last
+    ; real application layer while one of our overlays is in front.
+    IsOwnExe(exe) {
+        if (exe = "")
+            return false
+        static own := ""
+        if (own = "") {
+            try own := ProcessGetName(ProcessExist())
+            catch
+                own := ""
+        }
+        return own != "" and StrLower(exe) = StrLower(own)
+    }
+
     ExeOf(hwnd) {
         if not hwnd
             return ""

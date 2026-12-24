@@ -41,7 +41,7 @@ TestMain() {
     service := KeymapService(registry, config, NullReporter())
 
     Assert.Equal(service.Warnings().Length, 0, "full fixture has no warnings")
-    Assert.Equal(registry.Names().Length, 26, "all built-in adapters registered")
+    Assert.Equal(registry.Names().Length, 27, "all built-in adapters registered")
     Assert.True(IsObject(registry.Get("Palette")), "launcher adapter registered")
     Assert.True(IsObject(registry.Get("PalettePin")), "pinned-slot shortcut adapter registered")
     Assert.True(IsObject(registry.Get("Snippet")), "snippet shortcut adapter registered")

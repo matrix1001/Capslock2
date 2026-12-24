@@ -60,6 +60,7 @@ class SettingsGui {
     _launcherPageControls := []
     _launcherSectionsBuilt := []
     _launcherSectionSelect := ""
+    _launcherTabButtons := []
     _launcherShortcutsStale := false
     _launcherShownSection := -1
     _redrawDepth := 0
@@ -153,6 +154,33 @@ class SettingsGui {
 
     static ThemeMode(control) => control.Value = 2 ? "light" : "dark"
 
+    static OcrEngineNames() {
+        return [Strings.T("仅本机（不上传）"), Strings.T("DeepSeek 云端 OCR")]
+    }
+
+    static OcrEngineIndex(value) => value = "cloud" ? 2 : 1
+    static OcrEngineMode(control) => control.Value = 2 ? "cloud" : "local"
+
+    static OcrLanguageNames() {
+        return [Strings.T("跟随界面语言"), Strings.T("简体中文 (zh-Hans-CN)"), "English (en-US)"]
+    }
+
+    static OcrLanguageIndex(value) {
+        switch value {
+            case "zh-Hans-CN": return 2
+            case "en-US": return 3
+        }
+        return 1
+    }
+
+    static OcrLanguageMode(control) {
+        switch control.Value {
+            case 2: return "zh-Hans-CN"
+            case 3: return "en-US"
+        }
+        return "auto"
+    }
+
     ; Panic is a safety hotkey, so the UI only offers presets: an invalid
     ; custom value would fail to bind at the next start and leave the user with
     ; no emergency exit. A custom value from the INI is kept as an extra entry.
@@ -208,7 +236,8 @@ class SettingsGui {
         this._visiblePage := 0
         this._pageControls := [[], [], [], [], [], [], [], []]
         this._pageBuilt := [false, false, false, false, false, false, false, false]
-        this._Add("Text", "x14 y12 w146 c" . UiTheme.TextSecondary, "Capslock2")
+        brandLabel := this._Add("Text", "x14 y12 w146 c" . UiTheme.BrandText, "Capslock2")
+        brandLabel.SetFont("s10 bold c" . UiTheme.BrandText, UiTheme.Font)
         this._nav := this._Add("ListView", "x12 y40 w148 h" . (UiTheme.SettingsH - 64)
             . " -Multi -Hdr LV0x10000 +0x8", [""])
         this._nav.ModifyCol(1, 142)
@@ -223,11 +252,11 @@ class SettingsGui {
         this._pageHeading.SetFont(UiTheme.FontTitle . " bold c" . UiTheme.TextPrimary, UiTheme.Font)
         this._pageDescription := this._Add("Text", "x20 y30 w560 c" . UiTheme.TextMuted, "")
         this._pageDescriptions := [
-            Strings.T("启动行为、界面语言、Python 与代理。"),
+            Strings.T("启动行为、界面语言、Python、代理与 Caps 状态提示。"),
             Strings.T("管理基础层和按应用生效的 Caps 层按键。"),
             Strings.T("维护窗口名称、匹配规则与启动项。"),
             Strings.T("管理随 Capslock2 启动/停止的进程、计划任务和服务。"),
-            Strings.T("配置翻译服务、语言与缓存。"),
+            Strings.T("配置翻译、截图 OCR、语言与缓存。"),
             Strings.T("配置 AI 服务、动作和历史；API Key 仅保存在本机 INI。"),
             Strings.T("管理文本片段、自定义命令、文件搜索和剪贴板历史。"),
             Strings.T("与随程序发布的 Settings.ini.example 对比当前配置。")
@@ -238,7 +267,9 @@ class SettingsGui {
         this._contentOffsetY := 0
         this._openedContent := this._ConfigText()
 
-        this._Add("Button", "x10 y420 w90", Strings.T("保存")).OnEvent("Click", this._OnSave.Bind(this))
+        saveBtn := this._Add("Button", "x10 y420 w90", Strings.T("保存"))
+        saveBtn.OnEvent("Click", this._OnSave.Bind(this))
+        UiSkin.SetRole(saveBtn, "primary")
         moreBtn := this._Add("Button", "x110 y420 w90", Strings.T("更多"))
         this._moreMenu := Menu()
         this._moreMenu.Add(Strings.T("重载"), (*) => this._ReloadFromDisk())
@@ -644,6 +675,11 @@ class SettingsGui {
         themeDDL.Choose(SettingsGui.ThemeIndex(values["Theme"]))
         themeDDL.OnEvent("Change", (*) => this._MarkDirty())
 
+        hudCheckbox := this._Add("Checkbox", "x330 y118 w250", Strings.T("显示 Caps 状态提示"))
+        hudCheckbox.Value := values["ShowCapsHud"]
+        hudCheckbox.OnEvent("Click", (*) => this._MarkDirty())
+        checkboxes["ShowCapsHud"] := hudCheckbox
+
         this._Add("Text", "x20 y" . y . " w120", Strings.T("双击间隔 (ms)："))
         doubleTap := this._Add("Edit", "x150 y" . (y - 4) . " w80", values["DoubleTapMs"])
         doubleTap.OnEvent("Change", (*) => this._MarkDirty())
@@ -719,7 +755,7 @@ class SettingsGui {
         this._Add("Button", "x435 y36 w65", Strings.T("重命名")).OnEvent("Click", (*) => this._RenameLayer())
         this._Add("Button", "x505 y36 w60", Strings.T("删除")).OnEvent("Click", (*) => this._DeleteLayer())
 
-        this._keymapList := this._Add("ListView", "x20 y68 w560 h276 -Multi Grid LV0x10000", [Strings.T("按键"), Strings.T("功能")])
+        this._keymapList := this._Add("ListView", "x20 y68 w560 h276 -Multi LV0x10000", [Strings.T("按键"), Strings.T("功能")])
         this._keymapList.ModifyCol(1, 120)
         this._keymapList.ModifyCol(2, 420)
         this._FillKeymap("Keymap")
@@ -729,6 +765,13 @@ class SettingsGui {
         this._Add("Button", "x180 y350 w70", Strings.T("添加")).OnEvent("Click", (*) => this._AddKeymap())
         this._find := this._Add("Edit", "x260 y352 w170")
         this._Add("Button", "x435 y350 w60", Strings.T("查找")).OnEvent("Click", (*) => this._FindKeymap())
+        this._Add("Button", "x505 y350 w65", Strings.T("键位速查")).OnEvent("Click",
+            (*) => this._OpenKeyHelp())
+    }
+
+    _OpenKeyHelp() {
+        if this._commands.Has("keyHelp")
+            this._commands["keyHelp"].Call()
     }
 
     _FillKeymap(layer) {
@@ -887,6 +930,37 @@ class SettingsGui {
         this._KeymapDialog(this._keymapList.GetText(row, 1), this._keymapList.GetText(row, 2), (key, value) => this._UpdateKeymapRow(row, key, value))
     }
 
+    ; Called from the shortcut reference after selecting a row there. Selects
+    ; the matching config layer, locates the key, and opens its edit dialog.
+    FocusKeymap(section, key := "") {
+        if not IsObject(this._gui)
+            return
+        this._SelectPage(2)
+        if not IsObject(this._layerDDL) or not IsObject(this._layerNames)
+            return
+        target := "" . section
+        index := 0
+        loop this._layerNames.Length {
+            if (StrLower(this._layerNames[A_Index]) = StrLower(target)) {
+                index := A_Index
+                break
+            }
+        }
+        if (index = 0) {
+            target := "Keymap"
+            index := 1
+        }
+        this._layerDDL.Choose(index)
+        this._OnLayerChange(target)
+        if (key != "") {
+            this._find.Value := key
+            this._FindKeymap()
+            if (this._keymapList.GetNext() != 0)
+                this._EditKeymap()
+        }
+        try WinActivate("ahk_id " . this._gui.Hwnd)
+    }
+
     _UpdateKeymapRow(row, key, value) {
         this._keymapList.Modify(row, , key, value)
         this._MarkDirty()
@@ -916,7 +990,7 @@ class SettingsGui {
     ; === Switch ===
     _BuildSwitch() {
         this._BeginPage(3)
-        this._switchList := this._Add("ListView", "x20 y40 w560 h280 -Multi Grid LV0x10000", [Strings.T("名称"), Strings.T("路径 / 匹配")])
+        this._switchList := this._Add("ListView", "x20 y40 w560 h280 -Multi LV0x10000", [Strings.T("名称"), Strings.T("路径 / 匹配")])
         this._switchList.ModifyCol(1, 120)
         this._switchList.ModifyCol(2, 420)
         for row in this._model.SwitchRows()
@@ -1334,7 +1408,7 @@ class SettingsGui {
     _BuildManaged() {
         this._BeginPage(4)
         this._managedRows := this._model.ManagedRows()
-        this._managedList := this._Add("ListView", "x20 y40 w560 h280 -Multi Grid LV0x10000", [Strings.T("名称"), Strings.T("类型"), Strings.T("详情")])
+        this._managedList := this._Add("ListView", "x20 y40 w560 h280 -Multi LV0x10000", [Strings.T("名称"), Strings.T("类型"), Strings.T("详情")])
         this._managedList.ModifyCol(1, 140)
         this._managedList.ModifyCol(2, 90)
         this._managedList.ModifyCol(3, 320)
@@ -1443,6 +1517,7 @@ class SettingsGui {
     _BuildTrans() {
         this._BeginPage(5)
         values := this._model.Trans()
+        ocrValues := this._model.Ocr()
         y := 40
         this._Add("Text", "x20 y" . y . " w120", Strings.T("源语言："))
         srcEdit := this._Add("Edit", "x150 y" . (y - 4) . " w100", values["SourceLanguage"])
@@ -1461,7 +1536,22 @@ class SettingsGui {
         cacheEdit.OnEvent("Change", (*) => this._MarkDirty())
         y += 30
         this._Add("Text", "x20 y" . y . " w560", Strings.T("填邮箱可提高到 50000 字符/天；API key 在 mymemory.translated.net 申请。"))
-        this._transControls := {Source: srcEdit, Target: dstEdit, KeyEdit: keyEdit, Cache: cacheEdit}
+        y += 48
+        this._Add("Text", "x20 y" . y . " w540 c" . UiTheme.TextMuted, Strings.T("截图 OCR"))
+        y += 24
+        this._Add("Text", "x20 y" . y . " w200", Strings.T("OCR 引擎："))
+        engineDDL := this._Add("DropDownList", "x230 y" . (y - 4) . " w210", SettingsGui.OcrEngineNames())
+        engineDDL.Choose(SettingsGui.OcrEngineIndex(ocrValues["Engine"]))
+        engineDDL.OnEvent("Change", (*) => this._MarkDirty())
+        y += 34
+        this._Add("Text", "x20 y" . y . " w200", Strings.T("本机识别语言："))
+        languageDDL := this._Add("DropDownList", "x230 y" . (y - 4) . " w210", SettingsGui.OcrLanguageNames())
+        languageDDL.Choose(SettingsGui.OcrLanguageIndex(ocrValues["Language"]))
+        languageDDL.OnEvent("Change", (*) => this._MarkDirty())
+        y += 34
+        this._Add("Text", "x20 y" . y . " w540 c" . UiTheme.TextMuted, Strings.T("仅本机不会上传截图；云端仅支持官方 DeepSeek OCR。"))
+        this._transControls := {Source: srcEdit, Target: dstEdit, KeyEdit: keyEdit, Cache: cacheEdit,
+            OcrEngine: engineDDL, OcrLanguage: languageDDL}
     }
 
     ; === AI ===
@@ -1551,7 +1641,7 @@ class SettingsGui {
         ; Keep the list above the page card's bottom edge even when the
         ; CheckBox row measured taller (100% DPI / different CJK fallback).
         listH := Max(96, Min(142, 388 - y))
-        this._aiList := this._Add("ListView", "x20 y" . y . " w380 h" . listH . " -Multi Grid LV0x10000", [Strings.T("名称"), Strings.T("标签"), Strings.T("提示词")])
+        this._aiList := this._Add("ListView", "x20 y" . y . " w380 h" . listH . " -Multi LV0x10000", [Strings.T("名称"), Strings.T("标签"), Strings.T("提示词")])
         this._aiList.ModifyCol(1, 84)
         this._aiList.ModifyCol(2, 68)
         this._aiList.ModifyCol(3, 218)
@@ -1850,10 +1940,15 @@ class SettingsGui {
         this._EnsureKeymapState()
         this._launcherPageControls := [[], [], [], []]
         this._launcherSectionsBuilt := [false, false, false, false]
-        this._launcherSectionSelect := this._Add("Tab3", "x30 y44 w540 h34",
-            [Strings.T("文本片段"), Strings.T("自定义命令"), Strings.T("文件搜索"), Strings.T("剪贴板历史")])
-        this._launcherSectionSelect.UseTab()
-        this._launcherSectionSelect.OnEvent("Change", (*) => this._ShowLauncherSection(this._launcherSectionSelect.Value))
+        tabLabels := [Strings.T("文本片段"), Strings.T("自定义命令"), Strings.T("文件搜索"), Strings.T("剪贴板历史")]
+        this._launcherSectionSelect := {Value: 1}
+        this._launcherTabButtons := []
+        tabW := 126
+        for index, label in tabLabels {
+            tabButton := this._Add("Button", "x" . (30 + (index - 1) * (tabW + 8)) . " y44 w" . tabW . " h30", label)
+            tabButton.OnEvent("Click", this._OnLauncherTabClick.Bind(this, index))
+            this._launcherTabButtons.Push(tabButton)
+        }
         this._EnsureLauncherSectionBuilt(1)
         this._ShowLauncherSection(this._launcherSectionSelect.Value)
         this._RefreshLauncherStatus()
@@ -1884,7 +1979,7 @@ class SettingsGui {
     _BuildLauncherSnippets() {
         this._launcherSnippetRows := this._model.SnippetRows()
         pages := this._launcherPageControls
-        this._launcherSnippetList := this._Add("ListView", "x30 y80 w540 h188 -Multi Grid LV0x10000",
+        this._launcherSnippetList := this._Add("ListView", "x30 y80 w540 h188 -Multi LV0x10000",
             [Strings.T("ID"), Strings.T("标签"), Strings.T("别名"), Strings.T("正文"), Strings.T("快捷键"), Strings.T("状态")])
         this._launcherSnippetList.ModifyCol(1, 72)
         this._launcherSnippetList.ModifyCol(2, 100)
@@ -1918,7 +2013,7 @@ class SettingsGui {
     _BuildLauncherCommands() {
         this._launcherCommandRows := this._model.CustomCommandRows()
         pages := this._launcherPageControls
-        this._launcherCommandList := this._Add("ListView", "x30 y80 w540 h188 -Multi Grid LV0x10000",
+        this._launcherCommandList := this._Add("ListView", "x30 y80 w540 h188 -Multi LV0x10000",
             [Strings.T("ID"), Strings.T("标签"), Strings.T("程序"), Strings.T("快捷键"), Strings.T("状态")])
         this._launcherCommandList.ModifyCol(1, 72)
         this._launcherCommandList.ModifyCol(2, 100)
@@ -2048,10 +2143,25 @@ class SettingsGui {
                 for ctrl in controls
                     ctrl.Visible := active and pageIndex = index
             }
+            this._UpdateLauncherTabButtons(index)
             this._launcherShownSection := stateKey
         } finally {
             this._EndGuiUpdate()
         }
+    }
+
+    _OnLauncherTabClick(index) {
+        if not IsObject(this._launcherSectionSelect)
+            return
+        this._launcherSectionSelect.Value := index
+        this._ShowLauncherSection(index)
+    }
+
+    _UpdateLauncherTabButtons(index) {
+        if not IsObject(this._launcherTabButtons)
+            return
+        for i, tabButton in this._launcherTabButtons
+            UiSkin.SetRole(tabButton, i = index ? "primary" : "secondary")
     }
 
     _UpdateLauncherVisibility() {
@@ -2524,7 +2634,7 @@ class SettingsGui {
         this._compareSearch := this._Add("Edit", "x320 y" . (y - 3) . " w255", "")
         this._compareSearch.OnEvent("Change", (*) => this._RebuildCompareList())
         y += 28
-        this._compareList := this._Add("ListView", "x20 y" . y . " w560 h200 -Multi Grid LV0x10000",
+        this._compareList := this._Add("ListView", "x20 y" . y . " w560 h200 -Multi LV0x10000",
             [Strings.T("类型"), Strings.T("配置项"), Strings.T("当前值"), Strings.T("示例值")])
         this._compareList.ModifyCol(1, 125)
         this._compareList.ModifyCol(2, 150)
@@ -2739,20 +2849,23 @@ class SettingsGui {
                 this._FillAi()
             }
         }
-        message := this._ApplyPending(this._model)
+        ; Validate and save on a draft: a later validation failure must not
+        ; leave earlier edits in the live ConfigStore (where a subsequent
+        ; unrelated save could persist edits the user chose to discard).
+        draftConfig := this._model.Config().Clone()
+        draftModel := this._model.CloneWith(draftConfig)
+        message := this._ApplyPending(draftModel)
         if (message != "") {
             this._Status(Strings.T("未保存：") . message)
             return false
         }
 
-        saved := this._model.Save()
+        saved := draftModel.Save()
         if not saved.Ok {
-            ; Do not leave the in-memory store diverged from disk after a
-            ; failed save; reload the old values before showing the error.
-            this._model.Config().Reload()
             this._Status(Strings.T("保存失败：") . saved.Failure.Message)
             return false
         }
+        this._model.Config().AdoptFrom(draftConfig)
         this._dirty := false
         if IsObject(this._gui) and this._baseTitle != ""
             try WinSetTitle(this._baseTitle, "ahk_id " . this._gui.Hwnd)
@@ -2806,10 +2919,15 @@ class SettingsGui {
         }
 
         cacheRaw := ""
+        ocrValues := ""
         if this._pageBuilt[5] {
             cacheRaw := Trim(this._transControls.Cache.Value)
             if (not RegExMatch(cacheRaw, "^\d+$") or Integer(cacheRaw) > 500)
                 return Strings.T("缓存条数必须是 0-500")
+            ocrValues := Map(
+                "Engine", SettingsGui.OcrEngineMode(this._transControls.OcrEngine),
+                "Language", SettingsGui.OcrLanguageMode(this._transControls.OcrLanguage)
+            )
         }
 
         ai := ""
@@ -2853,6 +2971,8 @@ class SettingsGui {
                 "MyMemoryKey", this._transControls.KeyEdit.Value,
                 "CacheSize", Integer(cacheRaw)
             ))
+        if this._pageBuilt[5]
+            model.ApplyOcr(ocrValues)
         if this._pageBuilt[6]
             model.ApplyAi(ai.Value, ai.Rows)
         if this._pageBuilt[7] {

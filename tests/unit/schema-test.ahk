@@ -50,6 +50,14 @@ Assert.True(r.Ok, "language auto accepted")
     Assert.Equal(ConfigSchema.Field("AI", "Model").Default, "deepseek-flash", "AI model default")
     Assert.Equal(ConfigSchema.Field("AI", "WebSearch").Default, 1, "AI web search defaults on")
     Assert.Equal(ConfigSchema.Field("AI", "Enabled").Default, 0, "AI is opt-in by default")
+    Assert.Equal(ConfigSchema.Field("OCR", "Engine").Default, "local", "screenshot OCR is local by default")
+    Assert.Equal(ConfigSchema.Field("OCR", "Language").Default, "auto", "OCR language follows UI by default")
+    Assert.Equal(ConfigSchema.Coerce(ConfigSchema.Field("OCR", "Engine"), "cloud").Value, "cloud",
+        "explicit cloud OCR value accepted")
+    Assert.False(ConfigSchema.Coerce(ConfigSchema.Field("OCR", "Engine"), "bogus").Ok,
+        "unknown OCR engine rejected")
+    Assert.Equal(ConfigSchema.Coerce(ConfigSchema.Field("OCR", "Language"), "en-US").Value, "en-US",
+        "explicit OCR language accepted")
     r := ConfigSchema.Coerce(ConfigSchema.Field("AI", "Timeout"), "0")
     Assert.False(r.Ok, "AI timeout below min rejected")
     Assert.Equal(r.Value, 5, "AI timeout clamps to min")

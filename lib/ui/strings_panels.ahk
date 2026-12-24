@@ -159,6 +159,7 @@ PanelsEnglish() {
         "OCR 失败：", "OCR failed: ",
         "OCR 结果写入剪贴板失败：", "Could not copy the OCR result to the clipboard: ",
         "DeepSeek OCR 不可用，已使用本机 OCR：{} 字", "DeepSeek OCR unavailable; used local OCR: {} characters",
+        "云端 OCR 需要官方 DeepSeek 地址和 API Key；请在设置中选择本机 OCR 或补齐配置。", "Cloud OCR requires the official DeepSeek endpoint and an API key; choose on-device OCR or complete that configuration in Settings.",
         "OCR 文字已复制：{} 字（{}）", "OCR text copied: {} characters ({})",
         "本机", "Local",
         "OCR 结果可能不完整（达到输出上限）", "OCR result may be incomplete (output limit reached)",

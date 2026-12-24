@@ -4,6 +4,20 @@
 #Include ..\..\lib\bootstrap.ahk
 #Include ..\lib\assert.ahk
 
+class OcrPlanConfig {
+    Values := Map()
+    __New(values := "") {
+        if IsObject(values) {
+            for key, value in values
+                this.Values[key] := value
+        }
+    }
+    Get(section, key) {
+        name := section . "." . key
+        return this.Values.Has(name) ? this.Values[name] : ""
+    }
+}
+
 TestMain()
 
 TestMain() {
@@ -19,6 +33,30 @@ TestMain() {
     Assert.Equal(endpointChat.Value, "https://api.deepseek.com/v1/tools/ocr", "chat completion suffix is removed")
     badEndpoint := OcrService.BuildEndpoint("ftp://example.test")
     Assert.False(badEndpoint.Ok, "non-http base URL is rejected")
+
+    planCfg := OcrPlanConfig(Map(
+        "Basic.Language", "zh",
+        "AI.ApiKey", "test-key",
+        "AI.BaseUrl", "https://api.deepseek.com"
+    ))
+    plan := OcrService.Plan(planCfg)
+    Assert.Equal(plan.Engine, "local", "OCR defaults to local even when an AI key exists")
+    Assert.Equal(plan.LanguageTag, "zh-Hans-CN", "auto OCR language follows a Chinese UI")
+    planCfg.Values["Basic.Language"] := "en"
+    Assert.Equal(OcrService.Plan(planCfg).LanguageTag, "en-US", "auto OCR language follows an English UI")
+    planCfg.Values["OCR.Language"] := "zh-Hans-CN"
+    Assert.Equal(OcrService.Plan(planCfg).LanguageTag, "zh-Hans-CN", "explicit OCR language is independent of UI")
+    planCfg.Values["OCR.Engine"] := "cloud"
+    planCfg.Values["OCR.Language"] := "en-US"
+    cloudPlan := OcrService.Plan(planCfg)
+    Assert.Equal(cloudPlan.Engine, "cloud", "explicit cloud OCR mode")
+    Assert.Equal(cloudPlan.LanguageTag, "en-US", "cloud plan still respects an explicit language value")
+    Assert.True(OcrService.CloudAvailable(planCfg), "official DeepSeek with key enables cloud OCR")
+    planCfg.Values["AI.BaseUrl"] := "https://example.test/v1"
+    Assert.False(OcrService.CloudAvailable(planCfg), "third-party OpenAI-compatible endpoints are not OCR providers")
+    planCfg.Values["AI.BaseUrl"] := "https://api.deepseek.com"
+    planCfg.Values["AI.ApiKey"] := ""
+    Assert.False(OcrService.CloudAvailable(planCfg), "cloud OCR requires its API key")
 
     cleaned := OcrService.CleanText("<｜ref｜>标题<｜/ref｜><｜box｜>[[1, 2, 3, 4]]<｜/box｜>`n正文")
     Assert.Equal(cleaned, "标题`n正文", "ref cleanup keeps text and removes box coordinates")

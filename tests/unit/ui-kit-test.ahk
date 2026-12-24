@@ -6,6 +6,7 @@
 #Include ..\..\lib\ui\ui_placement.ahk
 #Include ..\..\lib\ui\ui_text.ahk
 #Include ..\..\lib\ui\ui_motion.ahk
+#Include ..\..\lib\ui\ui_skin.ahk
 #Include ..\..\lib\ui\ui_dark.ahk
 
 global UiKitDragPostedHwnd := 0
@@ -140,6 +141,36 @@ TestUiKit() {
     UiTheme.Apply("dark")
     Assert.Equal(UiTheme.CurrentTheme, "dark", "dark theme can be restored")
     Assert.Equal(UiTheme.Bg, "282828", "dark theme uses the original background")
+
+    ; --- UiSkin: skins native controls while keeping native classes/styles ---
+    Assert.Equal(UiSkin.ColorRef("112233"), 0x332211, "skin converts RGB to COLORREF")
+    skinGui := Gui(, "ui-kit-skin")
+    skinBtn := skinGui.Add("Button", "w120 h32 Default", "OK")
+    skinSecondary := skinGui.Add("Button", "x130 y0 w120 h32", "Secondary")
+    skinBox := skinGui.Add("CheckBox", "x0 y40 w160 Checked", "Enable")
+    skinGui.Show("Hide")
+    UiSkin.Apply(skinGui)
+    Assert.True(UiSkin._controls.Has(skinBtn.Hwnd), "native button is registered for skinning")
+    Assert.Equal(UiSkin._controls[skinBtn.Hwnd].Role, "primary", "default button keeps its primary role")
+    Assert.Equal(UiSkin._controls[skinSecondary.Hwnd].Role, "secondary", "ordinary button is secondary")
+    Assert.Equal(UiSkin._controls[skinBox.Hwnd].Kind, "checkbox", "checkbox uses the checkbox painter")
+    Assert.Equal(WinGetClass("ahk_id " . skinBtn.Hwnd), "Button", "skinning keeps the native button class")
+    style := DllCall("user32\GetWindowLongPtrW", "Ptr", skinBtn.Hwnd, "Int", -16, "Ptr")
+    Assert.Equal(style & 0xF, 1, "default-button style is not replaced with BS_OWNERDRAW")
+    UiSkin.SetRole(skinSecondary, "primary")
+    Assert.Equal(UiSkin._controls[skinSecondary.Hwnd].Role, "primary", "primary role can be set without changing style")
+    Assert.True(DllCall("user32\SendMessageW", "Ptr", skinBox.Hwnd, "UInt", 0x00F0,
+        "Ptr", 0, "Ptr", 0, "Ptr") = 1, "skinned checkbox keeps native checked state")
+    ; Exercise the paint path through WM_PRINTCLIENT without showing a window.
+    memDc := DllCall("gdi32\CreateCompatibleDC", "Ptr", 0, "Ptr")
+    if memDc {
+        DllCall("user32\SendMessageW", "Ptr", skinBtn.Hwnd, "UInt", 0x0318,
+            "Ptr", memDc, "Ptr", 0, "Ptr")
+        DllCall("gdi32\DeleteDC", "Ptr", memDc)
+    }
+    btnHwnd := skinBtn.Hwnd
+    skinGui.Destroy()
+    Assert.False(UiSkin._controls.Has(btnHwnd), "destroying a skinned control releases its registry entry")
 
     Assert.Done()
 }
