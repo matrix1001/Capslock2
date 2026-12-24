@@ -48,6 +48,7 @@ AppEnglish() {
         "按住 Caps，再按 h/j/k/l 移动光标；松开 Caps 后恢复正常输入。", "Hold Caps and press h/j/k/l to move the cursor; release Caps to return to normal typing.",
         "Caps + Space：打开启动器，搜索应用、文件和命令。", "Caps + Space: open the launcher to search apps, files and commands.",
         "Caps + t：翻译选中的文本。", "Caps + t: translate selected text.",
+        "Caps + x：开始截图。", "Caps + x: start a screenshot.",
         "AI 是可选功能：选中文本后按 Caps + S；需要先在 设置 → AI 配置。不配置也不影响其他功能。", "AI is optional: select text and press Caps + S after configuring Settings → AI. Everything else works without it.",
         "全部快捷键都可以在 设置 → 键位 中修改。", "Every shortcut can be changed in Settings → Keymap.",
         "这次更新的重点：", "Highlights of this update:",
@@ -445,6 +446,7 @@ AppEnglish() {
         , "检测到推荐键位 slash=KeyHelp 已被占用为 {}；为避免覆盖，没有自动添加该快捷键。", "The recommended slash=KeyHelp binding is already used by {}; the shortcut was not added."
         , "只替换仍是旧默认值的条目，或添加尚未占用的新默认快捷键；其他键不会改动。现在采纳吗？", "Only untouched old defaults are replaced, or new default shortcuts are added when their slots are free. Other keys are not changed. Apply now?"
         , "按住 Caps 约 0.3 秒会显示状态条；键位速查可从托盘打开，新配置默认用 Caps+/（旧配置可在推荐键位中加入）。截图工具条的 OCR (O) / AI (A) 和 OCR 结果卡快捷键会直接显示在界面上。", "Hold Caps for about 0.3 seconds to show the status strip; the shortcut reference is in the tray and new configs use Caps+/ by default (old configs can add it through the keymap recommendation). The screenshot OCR (O) / AI (A) labels and OCR result shortcuts are visible in the UI."
+        , "新配置默认用 Caps+x 开始截图；旧配置不会被自动改写，可在 设置 → 键位 添加 x=Screenshot。", "New configs use Caps+x to start screenshots; old configs are not rewritten and can add x=Screenshot in Settings → Keymap."
         , "基础层 (BASE)", "Base layer (BASE)"
         , "Alt 层 (ALT)", "Alt layer (ALT)"
         , "Win 层 (WIN)", "Win layer (WIN)"

@@ -190,6 +190,7 @@ TestMain() {
     store := ConfigStore({Path: defaultDir . "\Settings.ini", Explicit: true}, NullReporter())
     store.Load()
     Assert.Equal(store.GetRaw("Keymap", "slash"), "KeyHelp", "default keymap binds Caps+/")
+    Assert.Equal(store.GetRaw("Keymap", "x"), "Screenshot", "default keymap binds Caps+x to Screenshot")
     Assert.True(store.Get("Basic", "ShowCapsHud") = 1, "Caps HUD is enabled by default")
     try FileDelete(defaultDir . "\Settings.ini")
     try DirDelete(defaultDir)

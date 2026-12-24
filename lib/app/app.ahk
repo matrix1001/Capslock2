@@ -716,6 +716,7 @@ class App {
         guide .= Strings.T("Caps 层怎么用：按住 Caps 进入基础层 (BASE)；按住 Caps 时再按 Alt 或 Win，分别进入 Alt 层或 Win 层。双击 Caps 锁定，Esc 或再按 Caps 解锁。当前层没有绑定的键不会传给应用。") . "`n`n"
         guide .= Strings.T("Caps + Space：打开启动器，搜索应用、文件和命令。") . "`n`n"
         guide .= Strings.T("Caps + t：翻译选中的文本。") . "`n`n"
+        guide .= Strings.T("Caps + x：开始截图。") . "`n`n"
         guide .= Strings.T("按住 Caps 约 0.3 秒会显示当前层全部键位；按 Caps+/ 打开当前应用的键位速查。") . "`n`n"
         guide .= Strings.T("AI 是可选功能：选中文本后按 Caps + S；需要先在 设置 → AI 配置。不配置也不影响其他功能。") . "`n`n"
         guide .= Strings.T("全部快捷键都可以在 设置 → 键位 中修改。")
@@ -772,6 +773,7 @@ class App {
         notes .= "• " . Strings.T("AI 回答可以直接粘贴回原窗口：结果窗里按 Ctrl+Shift+Enter，或点击“粘贴到原窗口”。") . "`n"
         notes .= "• " . Strings.T("置顶可以移到 Caps+Alt+Space，让 Caps+Space 打开启动器；推荐只会替换仍是旧默认值的键位。") . "`n"
         notes .= "• " . Strings.T("按住 Caps 约 0.3 秒会显示状态条；键位速查可从托盘打开，新配置默认用 Caps+/（旧配置可在推荐键位中加入）。截图工具条的 OCR (O) / AI (A) 和 OCR 结果卡快捷键会直接显示在界面上。") . "`n"
+        notes .= "• " . Strings.T("新配置默认用 Caps+x 开始截图；旧配置不会被自动改写，可在 设置 → 键位 添加 x=Screenshot。") . "`n"
         notes .= "• " . Strings.T("首次使用提示重新整理，更清楚地介绍启动器和可选的 AI。") . "`n`n"
         notes .= Strings.T("你的其他自定义配置不会因这次更新被修改。")
         return notes

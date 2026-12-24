@@ -677,6 +677,7 @@ class ConfigStore {
             "c", "Send({Blind}^{Insert})", "v", "Send({Blind}+{Insert})",
             "up", "Send({Blind}{Volume_Up})", "down", "Send({Blind}{Volume_Down})",
             "wheelup", "Send({Blind}{Volume_Up})", "wheeldown", "Send({Blind}{Volume_Down})",
+            "x", "Screenshot",
             "alt_r", "ReloadScript", "alt_p", "ToggleProxy", "alt_s", "TestPython",
             "esc", "ToggleSuspend"
         )

@@ -135,6 +135,7 @@ up=Send({Blind}{Volume_Up})
 v=Send({Blind}+{Insert})
 wheeldown=Send({Blind}{Volume_Down})
 wheelup=Send({Blind}{Volume_Up})
+x=Screenshot
 
 ; Optional launcher extensions (uncomment to use):
 ;

@@ -36,15 +36,16 @@ Capslock2 is a Windows productivity tool built around CapsLock: it brings shortc
 
 > Script edition: download `Capslock2-*.zip`, install [AutoHotkey v2.0.33+](https://www.autohotkey.com/), then double-click `capslock2.ahk`. Use it when you want to edit `lib/user.ahk`, the source, or use script-change monitoring.
 
-Five things to try first:
+Six things to try first:
 
 - Hold Caps and press `h/j/k/l` — move the cursor ← ↓ ↑ →
 - Hold Caps for about 0.3 seconds — the HUD shows every binding in the current layer; press `Caps+/` for the shortcut reference
 - Hold Caps and press `Alt+1` to bind the active window; later hold Caps and press `1` to jump back (`2..5` work the same; bindings last until Capslock2 restarts)
 - Select text and press `Caps+t` — translate
+- Press `Caps+x` — start a screenshot
 - Press `Caps+Space` — open the launcher to search apps, windows, files and commands; type a question and press `Ctrl+Enter` to ask AI
 
-Once AI is configured: select text and press `Caps+S` for the AI action menu. Screenshots start from **Screenshot...** in the tray menu, or bind a key to `Screenshot`; see [Screenshots &amp; OCR](#screenshot) for what you can do with a selection.
+Once AI is configured: select text and press `Caps+S` for the AI action menu. See [Screenshots &amp; OCR](#screenshot) for what you can do with a selection.
 
 `Settings.ini` is auto-generated with sensible defaults; `Settings.ini.example` in the repository is the same starting point. The first run shows a quick-start guide (including the Caps layer model), checks for common conflicts (PowerToys Keyboard Manager, CapsLockX, Scancode Map) and asks whether Capslock2 should start with Windows.
 
@@ -58,7 +59,7 @@ Once AI is configured: select text and press `Caps+S` for the AI action menu. Sc
 | **Caps layer** | Hold Caps to show the HUD; double-tap to latch, or use `Caps+Alt` / `Caps+Win` | Full binding HUD, `Caps+/` shortcut reference; caret and page keys, quick windows, same-app switching, topmost/close, translation |
 | **Launcher** | `Caps+Space` | Search apps, windows, commands, files, text snippets and clipboard history; calculate, convert units and use explicit web search; ask AI |
 | **AI** | `Caps+S`, `Ctrl+Enter` in the launcher, `AI` in the screenshot toolbar, or `Ask AI` on an OCR result | Text actions, same-window chat, streaming answers, Markdown, web search, paste-back, screenshot and OCR questions |
-| **Screenshots &amp; OCR** | Tray **Screenshot...**, or bind a key to `Screenshot` | Region selection, window snapping, magnifier, annotations, copy, save, pin to screen, on-device OCR (optional cloud) and AI vision |
+| **Screenshots &amp; OCR** | `Caps+x`, or tray **Screenshot...** | Region selection, window snapping, magnifier, annotations, copy, save, pin to screen, on-device OCR (optional cloud) and AI vision |
 | **Settings &amp; extensions** | Settings window, tray, `Settings.ini` | Key capture and conflict checks, themes and language, import/export, config comparison, Python, `lib/user.ahk`, Managed |
 
 Unlike most AHK keymap scripts, Capslock2 has **no hardcoded hotkeys**: one line in `Settings.ini` is one binding. The Settings editor, with a left-hand navigation rail and dark/light themes, manages keybindings, launcher content, AI actions and config comparison without touching code.
@@ -72,7 +73,7 @@ Unlike most AHK keymap scripts, Capslock2 has **no hardcoded hotkeys**: one line
 
 After Caps is held for about 0.3 seconds (250ms), a **Caps HUD** appears above the taskbar on the active window's display. It shows `BASE / ALT / WIN`, whether the layer is latched, app-specific overrides, and **every** effective binding in the current layer with concise labels (`Window(...)` shows the target app or entry name); the list wraps and ends with a total count. A quick tap never flashes it. Double-tap latching first shows the full strip and then shrinks it, after about 2.8 seconds, to a persistent small badge (for example `Caps · BASE · latched`); unlocking or suspending hides it. The HUD never takes focus, passes mouse clicks through, stays out of Alt+Tab, and hides while Settings, the screenshot UI or the shortcut reference is open, or while fullscreen/suspended. Turn it off in tray **More → Options → Show Caps layer HUD** or **Settings → Basic → Show Caps layer HUD** (the `[Basic] ShowCapsHud` setting); the tray tooltip also updates live with Caps state. While the HUD is visible, pressing an unbound key briefly shows “Not bound in this layer: X”, independent of the Info toast level.
 
-<p align="center"><img src="assets/caps-hud-en.png" width="70%" alt="Caps HUD shown while holding Caps: every binding in the base layer, wrapped, 28 items"></p>
+<p align="center"><img src="assets/caps-hud-en.png" width="70%" alt="Caps HUD shown while holding Caps: every binding in the base layer, wrapped, 29 items"></p>
 <p align="center"><sub>Caps HUD: every binding in the current layer, wrapped automatically; press <code>Caps+/</code> for the full reference.</sub></p>
 
 Press `Caps+/` to open the shortcut reference; it is also available from tray **Shortcuts...**, **Settings → Keymap → Shortcuts**, and as a launcher command. A short guide at the top explains holding Caps, entering Alt/Win layers, latching/unlocking and that unbound keys are not passed through. The list groups effective bindings for the current app into BASE/ALT/WIN layers with readable descriptions, shows empty layers as well as app-specific overrides and invalid bindings, and supports search and copying the current list. **Edit in Settings** opens the matching config layer and its edit dialog directly; opening from Settings keeps the external app that was active before Settings. New configs include `slash=KeyHelp`; older configs can accept it from the upgrade notice when the slot is free, or add it manually.
@@ -104,6 +105,7 @@ Press `Caps+/` to open the shortcut reference; it is also available from tray **
 |---|---|
 | Show every binding in the current layer | Hold `Caps` for about 0.3 seconds |
 | Open the shortcut reference | `Caps+/` |
+| Screenshot | `Caps` + `x` |
 | Move the caret | `Caps` + `h/j/k/l` (`i`/`o` Home/End, `u`/`p` PageUp/PageDown) |
 | Bind the active window | `Caps` + `Alt` + `1..5` |
 | Jump to a quick window | `Caps` + `1..5` |
@@ -146,7 +148,7 @@ File search is on by default: it indexes **names and parent paths** under Deskto
 <a id="screenshot"></a>
 ## Screenshots &amp; OCR: from selection to AI
 
-Start from **Screenshot...** in the tray menu, or bind a key to `Screenshot` in `[Keymap]`. CapsLock2 freezes the monitor under the pointer for region selection: dragging shows a pixel magnifier with coordinates and color, `Tab` snaps to window edges, the arrow keys nudge the selection, and edges/corners resize it.
+Press `Caps+x` to start a screenshot, or use **Screenshot...** in the tray menu. CapsLock2 freezes the monitor under the pointer for region selection: dragging shows a pixel magnifier with coordinates and color, `Tab` snaps to window edges, the arrow keys nudge the selection, and edges/corners resize it.
 
 Once an area is selected, the toolbar offers **Copy / Save / Annotate / OCR (O) / AI (A) / Pin to screen / Cancel**; OCR and AI can also be invoked with `O` / `A`. `Esc` exits the screenshot.
 
@@ -210,11 +212,15 @@ See the [User guide](docs/guide-en.md) for configuration reference and examples.
 <a id="changes"></a>
 ## Release notes
 
+**3.5.1 (2026-12-24)** adds `x=Screenshot` to new default configs, so `Caps+x` starts a screenshot. Existing configs are not rewritten; add it manually in **Settings → Keymap** if needed. The first-run guide and upgrade highlights also mention this default.
+
 **3.5.0 (2026-12-24)** makes the Caps layer easier to discover and use: hold Caps to show the **Caps HUD** with every binding in the current layer, and press `Caps+/` for the shortcut reference. OCR stays on-device by default with optional cloud OCR and recognition language. Settings saves are transactional, clipboard history honors Windows' sensitive-clipboard markers, and AI paste-back, snippets and clipboard paste validate their source window. The AI assistant no longer takes the default `Caps+B` slot and opens from the launcher instead; long-press CapsLock toggling, unlatching after a long hold, and Caps+Win entering the WIN layer are also fixed. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 **3.4.0 (2026-12-22)** brings the complete screenshot workflow (annotations, pinning, OCR and screenshot AI), AI paste-back to the source window, the config comparison page, a one-time first-run guide, upgrade highlights, an optional recommended keymap and manual update checks. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 **3.3.0** brings the AI assistant into the same Caps launcher window, unifies the search, embedded chat and standalone result composer with a flat `Caps` input bar, and adds app search, file search, clipboard history, text snippets and local tools to the launcher. It also brings the light theme, self-drawn result rows, the no-Send-button composer, the portable EXE and quality fixes. See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
+
+> Upgrading from 3.5.0: existing `Settings.ini` files do not get `x=Screenshot` automatically; add it in **Settings → Keymap** if the key is free.
 
 > Upgrading from 3.4.0: existing `Settings.ini` files keep working. The new default `Caps+/` is not silently written into old configs; the upgrade notice recommends it when `slash` is free. Existing `b=AiAssistant` bindings are not removed automatically either.
 

@@ -151,7 +151,7 @@ Prompt=Extract every to-do item from the content below, grouped by owner and due
 ; Temperature=0.2
 ```
 
-The default binding is `s=AiMenu` (action menu); the assistant is reached from the launcher instead and no longer occupies `b` by default (you can still bind `b=AiAssistant` manually). Bind a single action with `x=AiAction(todo)`. The order of the `[AI.Action.<name>]` sections in the file is the menu order for non-pinned actions; pinned actions come first.
+The default binding is `s=AiMenu` (action menu); the assistant is reached from the launcher instead and no longer occupies `b` by default (you can still bind `b=AiAssistant` manually). Bind a single action with `y=AiAction(todo)`. The order of the `[AI.Action.<name>]` sections in the file is the menu order for non-pinned actions; pinned actions come first.
 
 ## Caps Launcher
 
@@ -220,6 +220,7 @@ Quick-window bindings last only until Capslock2 restarts; use `Alt`+`1..5` again
 | Keys | Action |
 |------|--------|
 | `space` | Open Caps launcher |
+| `x` | Start a screenshot (new configs; old configs can add `x=Screenshot` manually) |
 | `t` | Translate selected text |
 | `s` | AI action menu (enable AI first) |
 | `c` / `v` | Copy / Paste (Ctrl+Ins / Shift+Ins) |
@@ -237,7 +238,7 @@ Quick-window bindings last only until Capslock2 restarts; use `Alt`+`1..5` again
 
 While latched, `Caps+Esc` only unlocks; press it again after unlocking to suspend, or use the tray menu.
 
-Screenshot shortcuts: after selecting an area, press `O` for OCR or `A` for AI; the toolbar buttons also show `OCR (O)` and `AI (A)`. Press `F1` for all screenshot shortcuts (including `Tab` window snapping, `C` color pick, `Enter` / `Ctrl+C` copy and `Ctrl+S` save); `Esc` closes the help first. In the OCR result card, `Ctrl+Shift+C` copies all text, `Ctrl+Enter` asks AI, and `Esc` returns to the selection; `Ctrl+C` inside the text box still copies the selected text. The result card shows these shortcuts in a hint row.
+New configs bind `x=Screenshot`, so `Caps+x` starts a screenshot; old configs are unchanged and can add it manually in `[Keymap]`. Screenshot shortcuts: after selecting an area, press `O` for OCR or `A` for AI; the toolbar buttons also show `OCR (O)` and `AI (A)`. Press `F1` for all screenshot shortcuts (including `Tab` window snapping, `C` color pick, `Enter` / `Ctrl+C` copy and `Ctrl+S` save); `Esc` closes the help first. In the OCR result card, `Ctrl+Shift+C` copies all text, `Ctrl+Enter` asks AI, and `Esc` returns to the selection; `Ctrl+C` inside the text box still copies the selected text. The result card shows these shortcuts in a hint row.
 
 Tap CapsLock without triggering a binding (<250ms) to toggle the actual CapsLock state. Settings → Basic → **Caps short press** offers three presets (Toggle CapsLock / Toggle input method / Esc); anything else needs a manual INI edit with the same syntax as `[Keymap]` (an existing custom value is kept as an extra entry):
 
@@ -297,9 +298,9 @@ Define "which window belongs to this name" first, then bind the name. The recomm
    - **Match**: full path + `ahk_exe` + `ahk_class`;
    - the window title is shown at the top so you can confirm the target.
 4. **OK** → **Save**; select the row and click **Test** to verify it activates/launches.
-5. Go to **Keymap** → **Add**, choose the `Window` adapter and use the entry name as the argument; or write `x=Window(VSCode)`.
+5. Go to **Keymap** → **Add**, choose the `Window` adapter and use the entry name as the argument; or write `y=Window(VSCode)`.
 
-Adding an entry does not bind a key; `[Switch]` only defines how to find the window. `Caps+x` runs `Window(entry)` from `[Keymap]`.
+Adding an entry does not bind a key; `[Switch]` only defines how to find the window. `Caps+y` runs `Window(entry)` from `[Keymap]`.
 
 <details>
 <summary><b>Hand-written [Switch] (batch/version control)</b></summary>
@@ -391,8 +392,8 @@ alt_n=MyFunction(hello, 42)        ; your own function (with args)
 | `TranslateSelected()` | Translate selected text (MyMemory API) | `t=TranslateSelected` |
 | `AiMenu()` | Open the AI action menu (enable AI first) | `s=AiMenu` |
 | `AiAssistant([initial text[, "send"]])` | Open the AI assistant (no selection needed); an initial text prefills the composer, and a second `send` argument sends it immediately. It is no longer in the default keymap; bind it manually | manual `b=AiAssistant` |
-| `AiAction(name)` | Run one AI action; `name` is the `[AI.Action.<name>]` section | `x=AiAction(todo)` |
-| `AiCustomPrompt()` | Open the temporary-prompt input and run AI (AI must be enabled) | `x=AiCustomPrompt` |
+| `AiAction(name)` | Run one AI action; `name` is the `[AI.Action.<name>]` section | `y=AiAction(todo)` |
+| `AiCustomPrompt()` | Open the temporary-prompt input and run AI (AI must be enabled) | `y=AiCustomPrompt` |
 | `ToggleCapsLock()` | Toggle CapsLock (the default short-press action) | `alt_c=ToggleCapsLock` |
 | `ToggleProxy()` | Toggle system proxy on/off | `alt_p=ToggleProxy` |
 | `ToggleSuspend()` | Suspend / resume Capslock2 | `esc=ToggleSuspend` |
@@ -587,7 +588,7 @@ Architecture: [architecture.md](architecture.md). `lib/user.ahk` is the only use
 
 ```powershell
 # Build the script zip + standalone EXE (downloads a pinned Ahk2Exe; -SkipExe skips the EXE)
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.5.0
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1 -Version 3.5.1
 ```
 
 On the first build, `tools/get-ahk2exe.ps1` downloads the official Ahk2Exe to `.tools/ahk2exe` (uses `gh` or a network connection); offline builds can pass `-Ahk2ExePath` for an existing compiler and `-BaseExe` for the AutoHotkey 64-bit base.

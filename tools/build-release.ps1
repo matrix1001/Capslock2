@@ -4,7 +4,7 @@
 # The version in lib/core/version.ahk is the single source of truth: this
 # script refuses to build when -Version and AppVersion.Value disagree.
 param(
-[string]$Version = '3.5.0',
+[string]$Version = '3.5.1',
     [switch]$SkipTests,
     [switch]$SkipExe,
     [string]$OutDir = '',

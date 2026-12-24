@@ -33,6 +33,7 @@ TestMain() {
     guideText := instance._FirstRunGuideText()
     Assert.Contains(guideText, "Caps + Space", "first-run guide introduces the launcher")
     Assert.Contains(guideText, "AI", "first-run guide explains optional AI")
+    Assert.Contains(guideText, Strings.T("Caps + x：开始截图。"), "first-run guide introduces the screenshot shortcut")
     Assert.Contains(guideText, Strings.T("Caps 层怎么用：按住 Caps 进入基础层 (BASE)；按住 Caps 时再按 Alt 或 Win，分别进入 Alt 层或 Win 层。双击 Caps 锁定，Esc 或再按 Caps 解锁。当前层没有绑定的键不会传给应用。"),
         "first-run guide explains the layer model and latching")
     upgradeText := instance._UpgradeHighlightsText()
@@ -40,6 +41,8 @@ TestMain() {
     Assert.Contains(upgradeText, "Caps+Alt+Space", "upgrade highlights announce the recommended keymap")
     Assert.Contains(upgradeText, Strings.T("按住 Caps 约 0.3 秒会显示状态条；键位速查可从托盘打开，新配置默认用 Caps+/（旧配置可在推荐键位中加入）。截图工具条的 OCR (O) / AI (A) 和 OCR 结果卡快捷键会直接显示在界面上。"),
         "upgrade highlights do not promise Caps+/ unconditionally to old configs")
+    Assert.Contains(upgradeText, Strings.T("新配置默认用 Caps+x 开始截图；旧配置不会被自动改写，可在 设置 → 键位 添加 x=Screenshot。"),
+        "upgrade highlights explain the new screenshot default")
     ; Settings keeps the last external window as the shortcut-reference context
     ; while the settings window itself is the foreground window.
     contextGui := Gui("-ToolWindow")
